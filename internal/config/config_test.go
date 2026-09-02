@@ -400,3 +400,29 @@ func TestSaveAgent(t *testing.T) {
 		t.Errorf("APIKey = %q, want %q", loaded.APIKey, "sk-test")
 	}
 }
+
+func TestResolveEffort(t *testing.T) {
+	t.Run("defaults to medium", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__EFFORT", "")
+		if got := Resolve(nil).Effort; got != DefaultEffort {
+			t.Errorf("Effort = %q, want %q", got, DefaultEffort)
+		}
+	})
+
+	t.Run("frontmatter overrides the default", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__EFFORT", "")
+		if got := Resolve(&ScriptConfig{Effort: "max"}).Effort; got != "max" {
+			t.Errorf("Effort = %q, want max", got)
+		}
+	})
+
+	t.Run("env overrides frontmatter", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__EFFORT", "low")
+		if got := Resolve(&ScriptConfig{Effort: "max"}).Effort; got != "low" {
+			t.Errorf("Effort = %q, want low", got)
+		}
+	})
+}

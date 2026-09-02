@@ -75,7 +75,7 @@ All frontmatter fields are optional:
 | `agent` | Which agent definition to use | `anthropic` |
 | `model` | Override the agent's default model | Agent's model |
 | `max_tokens` | Maximum tokens for LLM response | `16000` |
-| `effort` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
+| `effort` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
 
 ## Configuration
 
@@ -90,7 +90,7 @@ ENV vars use `THINKINGSCRIPT__` prefix with `__` as separator:
 | `THINKINGSCRIPT__AGENT` | Agent to use | `anthropic` |
 | `THINKINGSCRIPT__MODEL` | Model override | `claude-opus-5` |
 | `THINKINGSCRIPT__MAX_TOKENS` | Max tokens | `8192` |
-| `THINKINGSCRIPT__EFFORT` | Thinking depth (`low`–`max`) | `xhigh` |
+| `THINKINGSCRIPT__EFFORT` | Thinking depth (`low`–`max`) | `high` |
 | `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | `sk-ant-...` |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI API key | `sk-...` |
 | `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI base URL | `http://localhost:11434/v1` |

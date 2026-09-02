@@ -236,7 +236,7 @@ Config env vars use the `THINKINGSCRIPT__` prefix (double underscore):
 | `THINKINGSCRIPT__AGENT` | Agent name to use | `anthropic` |
 | `THINKINGSCRIPT__MODEL` | Model override | Agent's model |
 | `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `16000` |
-| `THINKINGSCRIPT__EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
+| `THINKINGSCRIPT__EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
 | `THINKINGSCRIPT__CACHE` | Cache mode: `persist`, `ephemeral`, `off` | `persist` |
 | `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | — |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI-compatible API key | — |

@@ -16,6 +16,9 @@ const (
 	DefaultModel         = "claude-opus-5"
 	DefaultMaxTokens     = 16000
 	DefaultMaxIterations = 50
+	// DefaultEffort keeps everyday thoughts snappy and cheap. Thoughts that need
+	// more can raise it in frontmatter; the model still thinks adaptively either way.
+	DefaultEffort = "medium"
 )
 
 type Config struct {
@@ -128,6 +131,7 @@ func LoadConfig() *Config {
 		Agent:         DefaultAgent,
 		MaxTokens:     DefaultMaxTokens,
 		MaxIterations: DefaultMaxIterations,
+		Effort:        DefaultEffort,
 	}
 
 	path := filepath.Join(HomeDir(), "config.json")
@@ -145,6 +149,9 @@ func LoadConfig() *Config {
 	}
 	if cfg.MaxIterations == 0 {
 		cfg.MaxIterations = DefaultMaxIterations
+	}
+	if cfg.Effort == "" {
+		cfg.Effort = DefaultEffort
 	}
 	return cfg
 }
@@ -291,4 +298,3 @@ func CheckFingerprint(cacheDir, currentFingerprint string) bool {
 func WriteFingerprint(cacheDir, fingerprint string) error {
 	return os.WriteFile(filepath.Join(cacheDir, "fingerprint"), []byte(fingerprint), 0644)
 }
-
