@@ -13,8 +13,8 @@ import (
 
 const (
 	DefaultAgent         = "anthropic"
-	DefaultModel         = "claude-sonnet-4-5-20250929"
-	DefaultMaxTokens     = 4096
+	DefaultModel         = "claude-opus-5"
+	DefaultMaxTokens     = 16000
 	DefaultMaxIterations = 50
 )
 
@@ -23,6 +23,7 @@ type Config struct {
 	Agent         string `json:"agent"`
 	MaxTokens     int    `json:"max_tokens"`
 	MaxIterations int    `json:"max_iterations"`
+	Effort        string `json:"effort"`
 }
 
 type AgentConfig struct {
@@ -37,6 +38,7 @@ type ScriptConfig struct {
 	Agent     string `json:"agent" yaml:"agent"`
 	Model     string `json:"model" yaml:"model"`
 	MaxTokens *int   `json:"max_tokens" yaml:"max_tokens"`
+	Effort    string `json:"effort" yaml:"effort"`
 }
 
 // ResolvedConfig holds the final merged configuration.
@@ -47,6 +49,7 @@ type ResolvedConfig struct {
 	Model         string
 	MaxTokens     int
 	MaxIterations int
+	Effort        string
 }
 
 func HomeDir() string {
@@ -196,6 +199,7 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 		Model:         agent.Model,
 		MaxTokens:     cfg.MaxTokens,
 		MaxIterations: cfg.MaxIterations,
+		Effort:        cfg.Effort,
 	}
 
 	// Apply defaults if agent file didn't set them
@@ -214,6 +218,9 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 		if scriptCfg.MaxTokens != nil {
 			resolved.MaxTokens = *scriptCfg.MaxTokens
 		}
+		if scriptCfg.Effort != "" {
+			resolved.Effort = scriptCfg.Effort
+		}
 	}
 
 	// Apply env var overrides
@@ -225,6 +232,9 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
 			resolved.MaxTokens = n
 		}
+	}
+	if v := getEnv("EFFORT"); v != "" {
+		resolved.Effort = v
 	}
 	if v := getEnv("ANTHROPIC__API_KEY"); v != "" {
 		resolved.APIKey = v

@@ -373,6 +373,7 @@ type Agent struct {
 	provider      provider.Provider
 	registry      *tools.Registry
 	model         string
+	effort        string
 	maxTokens     int
 	maxIterations int
 	scriptName    string
@@ -384,11 +385,12 @@ type Agent struct {
 	resumeContext string
 }
 
-func New(p provider.Provider, r *tools.Registry, model string, maxTokens, maxIterations int, scriptName, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, cacheMode, resumeContext string) *Agent {
+func New(p provider.Provider, r *tools.Registry, model, effort string, maxTokens, maxIterations int, scriptName, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, cacheMode, resumeContext string) *Agent {
 	return &Agent{
 		provider:      p,
 		registry:      r,
 		model:         model,
+		effort:        effort,
 		maxTokens:     maxTokens,
 		maxIterations: maxIterations,
 		scriptName:    scriptName,
@@ -483,6 +485,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			Messages:  messages,
 			Tools:     a.registry.Definitions(),
 			MaxTokens: a.maxTokens,
+			Effort:    a.effort,
 		})
 		stopSpinner()
 		if err != nil {
@@ -504,6 +507,9 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 
 		// If no tool calls, we're done
 		if len(toolUses) == 0 {
+			if resp.StopReason == "max_tokens" {
+				return fmt.Errorf("response was cut off at max_tokens (%d) — raise max_tokens or lower effort", a.maxTokens)
+			}
 			return nil
 		}
 

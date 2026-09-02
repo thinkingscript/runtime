@@ -61,7 +61,7 @@ Scripts can include optional YAML frontmatter between `---` delimiters to config
 #!/usr/bin/env think
 ---
 agent: anthropic
-model: claude-haiku-4-5-20251001
+model: claude-haiku-4-5
 max_tokens: 8192
 ---
 
@@ -74,7 +74,8 @@ All frontmatter fields are optional:
 |-------|-------------|---------|
 | `agent` | Which agent definition to use | `anthropic` |
 | `model` | Override the agent's default model | Agent's model |
-| `max_tokens` | Maximum tokens for LLM response | `4096` |
+| `max_tokens` | Maximum tokens for LLM response | `16000` |
+| `effort` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
 
 ## Configuration
 
@@ -87,8 +88,9 @@ ENV vars use `THINKINGSCRIPT__` prefix with `__` as separator:
 | ENV var | Description | Example |
 |---------|-------------|---------|
 | `THINKINGSCRIPT__AGENT` | Agent to use | `anthropic` |
-| `THINKINGSCRIPT__MODEL` | Model override | `claude-opus-4-20250514` |
+| `THINKINGSCRIPT__MODEL` | Model override | `claude-opus-5` |
 | `THINKINGSCRIPT__MAX_TOKENS` | Max tokens | `8192` |
+| `THINKINGSCRIPT__EFFORT` | Thinking depth (`low`–`max`) | `xhigh` |
 | `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | `sk-ant-...` |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI API key | `sk-...` |
 | `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI base URL | `http://localhost:11434/v1` |
@@ -137,7 +139,7 @@ See [Frontmatter](#frontmatter) above.
   "version": 1,
   "provider": "anthropic",
   "api_key": "sk-ant-...",
-  "model": "claude-sonnet-4-5-20250929"
+  "model": "claude-opus-5"
 }
 ```
 

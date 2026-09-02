@@ -1,6 +1,6 @@
 #!/usr/bin/env think
 ---
-model: claude-haiku-4-5-20251001
+model: claude-haiku-4-5
 ---
 
 Create a new website with the path given in the first argument. If no argument is given, ask.

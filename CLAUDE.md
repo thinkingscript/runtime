@@ -212,7 +212,7 @@ Home dir: `~/.thinkingscript/` (overridable via `THINKINGSCRIPT_HOME`).
 
 ```
 ~/.thinkingscript/
-  config.json              # Global settings (agent, max_tokens, max_iterations)
+  config.json              # Global settings (agent, max_tokens, max_iterations, effort)
   policy.json              # Global default policy (net, env, paths)
   agents/                  # Provider configs (anthropic.json, local.json, etc.)
   bin/                     # Installed thought binaries (added to PATH)
@@ -235,7 +235,8 @@ Config env vars use the `THINKINGSCRIPT__` prefix (double underscore):
 | `THINKINGSCRIPT_HOME` | Override home directory | `~/.thinkingscript` |
 | `THINKINGSCRIPT__AGENT` | Agent name to use | `anthropic` |
 | `THINKINGSCRIPT__MODEL` | Model override | Agent's model |
-| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `4096` |
+| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `16000` |
+| `THINKINGSCRIPT__EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
 | `THINKINGSCRIPT__CACHE` | Cache mode: `persist`, `ephemeral`, `off` | `persist` |
 | `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | — |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI-compatible API key | — |

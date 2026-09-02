@@ -29,7 +29,7 @@ var setupCmd = &cobra.Command{
 
 func init() {
 	setupCmd.Flags().StringVar(&setupAPIKeyFlag, "api-key", "", "Anthropic API key")
-	setupCmd.Flags().StringVar(&setupModelFlag, "model", "", "Model to use (e.g. claude-sonnet-4-5-20250929)")
+	setupCmd.Flags().StringVar(&setupModelFlag, "model", "", "Model to use (e.g. claude-opus-5)")
 }
 
 func runSetup(cmd *cobra.Command, args []string) error {
@@ -140,9 +140,9 @@ func promptModel(existing string) (string, error) {
 		Title("Model").
 		Description("Choose a default model").
 		Options(
-			huh.NewOption("Claude Sonnet 4.5 (recommended)", "claude-sonnet-4-5-20250929"),
-			huh.NewOption("Claude Haiku 3.5", "claude-haiku-4-5-20251001"),
-			huh.NewOption("Claude Opus 4", "claude-opus-4-20250514"),
+			huh.NewOption("Claude Opus 5 (recommended)", "claude-opus-5"),
+			huh.NewOption("Claude Sonnet 5", "claude-sonnet-5"),
+			huh.NewOption("Claude Haiku 4.5", "claude-haiku-4-5"),
 		).
 		Value(&model)
 
@@ -163,7 +163,7 @@ func validateAPIKey(ctx context.Context, apiKey string) bool {
 
 	client := anthropic.NewClient(option.WithAPIKey(apiKey))
 	_, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.ModelClaudeSonnet4_5_20250929,
+		Model:     anthropic.ModelClaudeHaiku4_5,
 		MaxTokens: 1,
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock("hi")),

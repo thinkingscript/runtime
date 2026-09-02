@@ -16,6 +16,9 @@ type ChatParams struct {
 	Messages  []Message
 	Tools     []ToolDefinition
 	MaxTokens int
+	// Effort controls how much thinking and how many tokens the model spends:
+	// "low", "medium", "high", "xhigh", or "max". Empty means the provider default.
+	Effort string
 }
 
 type Message struct {
@@ -24,10 +27,17 @@ type Message struct {
 }
 
 type ContentBlock struct {
-	Type string // "text", "tool_use", "tool_result"
+	Type string // "text", "thinking", "redacted_thinking", "tool_use", "tool_result"
 
 	// For text blocks
 	Text string
+
+	// For thinking blocks. Signature is opaque and must be echoed back unchanged.
+	Thinking  string
+	Signature string
+
+	// For redacted_thinking blocks. Opaque, echoed back unchanged.
+	Data string
 
 	// For tool_use blocks
 	ToolUseID string
@@ -42,7 +52,7 @@ type ContentBlock struct {
 
 type ChatResponse struct {
 	Content    []ContentBlock
-	StopReason string // "end_turn", "tool_use", "max_tokens"
+	StopReason string // "end_turn", "tool_use", "max_tokens", "refusal", ...
 }
 
 type ToolDefinition struct {
@@ -61,6 +71,16 @@ type ToolInputSchema struct {
 
 func NewTextBlock(text string) ContentBlock {
 	return ContentBlock{Type: "text", Text: text}
+}
+
+// NewThinkingBlock builds a thinking block. Thinking blocks must be replayed to
+// the API unchanged when continuing a tool-use conversation.
+func NewThinkingBlock(thinking, signature string) ContentBlock {
+	return ContentBlock{Type: "thinking", Thinking: thinking, Signature: signature}
+}
+
+func NewRedactedThinkingBlock(data string) ContentBlock {
+	return ContentBlock{Type: "redacted_thinking", Data: data}
 }
 
 func NewToolUseBlock(id, name string, input json.RawMessage) ContentBlock {

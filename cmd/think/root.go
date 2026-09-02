@@ -209,7 +209,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 	}
 
 	// Run agent loop
-	a := agent.New(p, registry, resolved.Model, resolved.MaxTokens, resolved.MaxIterations, scriptPath, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, mode, resumeContext)
+	a := agent.New(p, registry, resolved.Model, resolved.Effort, resolved.MaxTokens, resolved.MaxIterations, scriptPath, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, mode, resumeContext)
 	return a.Run(cmd.Context(), prompt)
 }
 

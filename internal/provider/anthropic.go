@@ -9,6 +9,10 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
+// defaultMaxTokens is a fallback when nothing configures a limit. Thinking tokens
+// count against max_tokens, so this needs headroom.
+const defaultMaxTokens = 16000
+
 type AnthropicProvider struct {
 	client *anthropic.Client
 }
@@ -30,6 +34,10 @@ func (p *AnthropicProvider) Chat(ctx context.Context, params ChatParams) (*ChatR
 			switch block.Type {
 			case "text":
 				blocks = append(blocks, anthropic.NewTextBlock(block.Text))
+			case "thinking":
+				blocks = append(blocks, anthropic.NewThinkingBlock(block.Signature, block.Thinking))
+			case "redacted_thinking":
+				blocks = append(blocks, anthropic.NewRedactedThinkingBlock(block.Data))
 			case "tool_use":
 				var input any
 				if err := json.Unmarshal(block.Input, &input); err != nil {
@@ -63,22 +71,40 @@ func (p *AnthropicProvider) Chat(ctx context.Context, params ChatParams) (*ChatR
 
 	maxTokens := int64(params.MaxTokens)
 	if maxTokens == 0 {
-		maxTokens = 4096
+		maxTokens = defaultMaxTokens
 	}
+
+	// Adaptive thinking: the model decides when and how much to think. This is the
+	// only supported thinking mode on Opus 5 and the rest of the 4.6+ family.
+	adaptive := anthropic.ThinkingConfigAdaptiveParam{}
 
 	apiParams := anthropic.MessageNewParams{
 		Model:     anthropic.Model(params.Model),
 		MaxTokens: maxTokens,
 		Messages:  messages,
 		Tools:     tools,
+		Thinking:  anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive},
 		System: []anthropic.TextBlockParam{
 			{Text: params.System},
 		},
+	}
+	if params.Effort != "" {
+		apiParams.OutputConfig = anthropic.OutputConfigParam{
+			Effort: anthropic.OutputConfigEffort(params.Effort),
+		}
 	}
 
 	resp, err := p.client.Messages.New(ctx, apiParams)
 	if err != nil {
 		return nil, fmt.Errorf("anthropic API error: %w", err)
+	}
+
+	// Refusals come back as a successful response with no usable content.
+	if resp.StopReason == anthropic.StopReasonRefusal {
+		if detail := resp.StopDetails.Explanation; detail != "" {
+			return nil, fmt.Errorf("model declined the request (%s): %s", resp.StopDetails.Category, detail)
+		}
+		return nil, fmt.Errorf("model declined the request (%s)", resp.StopDetails.Category)
 	}
 
 	result := &ChatResponse{
@@ -90,6 +116,12 @@ func (p *AnthropicProvider) Chat(ctx context.Context, params ChatParams) (*ChatR
 		case "text":
 			tb := block.AsText()
 			result.Content = append(result.Content, NewTextBlock(tb.Text))
+		case "thinking":
+			tb := block.AsThinking()
+			result.Content = append(result.Content, NewThinkingBlock(tb.Thinking, tb.Signature))
+		case "redacted_thinking":
+			tb := block.AsRedactedThinking()
+			result.Content = append(result.Content, NewRedactedThinkingBlock(tb.Data))
 		case "tool_use":
 			tb := block.AsToolUse()
 			result.Content = append(result.Content, NewToolUseBlock(tb.ID, tb.Name, json.RawMessage(tb.Input)))
