@@ -43,7 +43,7 @@ func init() {
 
 // cacheMode returns the cache behavior: "persist" (default), "ephemeral", or "off".
 func cacheMode() string {
-	switch strings.ToLower(os.Getenv("THINKINGSCRIPT_CACHE")) {
+	switch strings.ToLower(os.Getenv("THINKINGSCRIPT__CACHE")) {
 	case "off", "none", "disable":
 		return "off"
 	case "ephemeral", "tmp":

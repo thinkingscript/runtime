@@ -236,13 +236,13 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 	if v := getEnv("EFFORT"); v != "" {
 		resolved.Effort = v
 	}
-	if v := getEnv("ANTHROPIC_API_KEY"); v != "" {
+	if v := getEnv("ANTHROPIC__API_KEY"); v != "" {
 		resolved.APIKey = v
 	}
-	if v := getEnv("OPENAI_API_KEY"); v != "" && resolved.Provider == "openai" {
+	if v := getEnv("OPENAI__API_KEY"); v != "" && resolved.Provider == "openai" {
 		resolved.APIKey = v
 	}
-	if v := getEnv("OPENAI_API_BASE"); v != "" && resolved.Provider == "openai" {
+	if v := getEnv("OPENAI__API_BASE"); v != "" && resolved.Provider == "openai" {
 		resolved.APIBase = v
 	}
 
@@ -250,7 +250,7 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 }
 
 func getEnv(key string) string {
-	return os.Getenv("THINKINGSCRIPT_" + key)
+	return os.Getenv("THINKINGSCRIPT__" + key)
 }
 
 // CacheDir returns the cache directory path for a given fingerprint.
