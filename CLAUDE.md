@@ -12,7 +12,7 @@ Repo: `thinkingscript/cli`.
 
 ```bash
 # 1. Set your API key
-export THINKINGSCRIPT__ANTHROPIC__API_KEY=sk-ant-...
+export THINKINGSCRIPT_ANTHROPIC_API_KEY=sk-ant-...
 
 # 2. Build
 make build
@@ -186,7 +186,7 @@ When modifying the system prompt, be direct and explicit — especially for smal
 - **Provider interface**: Agent loop is decoupled from any specific LLM SDK.
 - **Keep primitives simple**: Small, focused tools that stack on each other. Don't over-architect.
 - **`think` is the interpreter**, **`thought` is the management tool**. Scripts are `.thought` files, shebangs are `#!/usr/bin/env think`.
-- Config precedence: env vars (`THINKINGSCRIPT__*`) > frontmatter > `~/.thinkingscript/` > defaults.
+- Config precedence: env vars (`THINKINGSCRIPT_*`) > frontmatter > `~/.thinkingscript/` > defaults.
 
 ## Code Style
 
@@ -228,21 +228,19 @@ Home dir: `~/.thinkingscript/` (overridable via `THINKINGSCRIPT_HOME`).
 
 ### Environment Variables
 
-Config env vars use the `THINKINGSCRIPT__` prefix (double underscore):
+Config env vars use the `THINKINGSCRIPT_` prefix:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `THINKINGSCRIPT_HOME` | Override home directory | `~/.thinkingscript` |
-| `THINKINGSCRIPT__AGENT` | Agent name to use | `anthropic` |
-| `THINKINGSCRIPT__MODEL` | Model override | Agent's model |
-| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `16000` |
-| `THINKINGSCRIPT__EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
-| `THINKINGSCRIPT__CACHE` | Cache mode: `persist`, `ephemeral`, `off` | `persist` |
-| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | — |
-| `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI-compatible API key | — |
-| `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI-compatible base URL | — |
-
-Note: `THINKINGSCRIPT_HOME` uses a single underscore (it's not a config override, it's a path).
+| `THINKINGSCRIPT_AGENT` | Agent name to use | `anthropic` |
+| `THINKINGSCRIPT_MODEL` | Model override | Agent's model |
+| `THINKINGSCRIPT_MAX_TOKENS` | Max tokens per response | `16000` |
+| `THINKINGSCRIPT_EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | Model default (`high`) |
+| `THINKINGSCRIPT_CACHE` | Cache mode: `persist`, `ephemeral`, `off` | `persist` |
+| `THINKINGSCRIPT_ANTHROPIC_API_KEY` | Anthropic API key | — |
+| `THINKINGSCRIPT_OPENAI_API_KEY` | OpenAI-compatible API key | — |
+| `THINKINGSCRIPT_OPENAI_API_BASE` | OpenAI-compatible base URL | — |
 
 ## Dependencies
 
@@ -285,7 +283,7 @@ Use direnv for local development. The `.env` file sets up PATH and environment:
 # .env (loaded by direnv)
 PATH="$PWD/bin:$PATH"
 THINKINGSCRIPT_HOME="./home"
-THINKINGSCRIPT__ANTHROPIC__API_KEY="sk-ant-..."
+THINKINGSCRIPT_ANTHROPIC_API_KEY="sk-ant-..."
 ```
 
 Make sure direnv is configured to load `.env` files, then:

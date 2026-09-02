@@ -32,7 +32,7 @@ make build
 Or set the environment variable:
 
 ```bash
-export THINKINGSCRIPT__ANTHROPIC__API_KEY=sk-ant-...
+export THINKINGSCRIPT_ANTHROPIC_API_KEY=sk-ant-...
 ```
 
 3. **Run a script**
@@ -83,21 +83,19 @@ Configuration is resolved with three layers (highest precedence first):
 
 ### 1. Environment Variables
 
-ENV vars use `THINKINGSCRIPT__` prefix with `__` as separator:
+ENV vars use the `THINKINGSCRIPT_` prefix:
 
 | ENV var | Description | Example |
 |---------|-------------|---------|
-| `THINKINGSCRIPT__AGENT` | Agent to use | `anthropic` |
-| `THINKINGSCRIPT__MODEL` | Model override | `claude-opus-5` |
-| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens | `8192` |
-| `THINKINGSCRIPT__EFFORT` | Thinking depth (`low`–`max`) | `xhigh` |
-| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | `sk-ant-...` |
-| `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI API key | `sk-...` |
-| `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI base URL | `http://localhost:11434/v1` |
-| `THINKINGSCRIPT__CACHE` | Cache mode (see below) | `off` |
+| `THINKINGSCRIPT_AGENT` | Agent to use | `anthropic` |
+| `THINKINGSCRIPT_MODEL` | Model override | `claude-opus-5` |
+| `THINKINGSCRIPT_MAX_TOKENS` | Max tokens | `8192` |
+| `THINKINGSCRIPT_EFFORT` | Thinking depth (`low`–`max`) | `xhigh` |
+| `THINKINGSCRIPT_ANTHROPIC_API_KEY` | Anthropic API key | `sk-ant-...` |
+| `THINKINGSCRIPT_OPENAI_API_KEY` | OpenAI API key | `sk-...` |
+| `THINKINGSCRIPT_OPENAI_API_BASE` | OpenAI base URL | `http://localhost:11434/v1` |
+| `THINKINGSCRIPT_CACHE` | Cache mode (see below) | `off` |
 | `THINKINGSCRIPT_HOME` | Override home directory | `~/.mythinkingscript` |
-
-Note: `THINKINGSCRIPT_HOME` uses a single underscore (it's a path, not a config override).
 
 ### 2. Script Frontmatter
 
@@ -262,7 +260,7 @@ Controls how per-script cache is managed between runs. Caches are automatically 
 | `off` | No cache at all |
 
 ```bash
-THINKINGSCRIPT__CACHE=off think examples/weather.md "NYC"
+THINKINGSCRIPT_CACHE=off think examples/weather.md "NYC"
 ```
 
 ## Cache Management

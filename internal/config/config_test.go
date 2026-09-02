@@ -307,9 +307,9 @@ func TestResolve(t *testing.T) {
 	t.Run("defaults with no config", func(t *testing.T) {
 		tmpHome := t.TempDir()
 		t.Setenv("THINKINGSCRIPT_HOME", tmpHome)
-		t.Setenv("THINKINGSCRIPT__AGENT", "")
-		t.Setenv("THINKINGSCRIPT__MODEL", "")
-		t.Setenv("THINKINGSCRIPT__ANTHROPIC__API_KEY", "")
+		t.Setenv("THINKINGSCRIPT_AGENT", "")
+		t.Setenv("THINKINGSCRIPT_MODEL", "")
+		t.Setenv("THINKINGSCRIPT_ANTHROPIC_API_KEY", "")
 
 		resolved := Resolve(nil)
 
@@ -324,7 +324,7 @@ func TestResolve(t *testing.T) {
 	t.Run("frontmatter overrides defaults", func(t *testing.T) {
 		tmpHome := t.TempDir()
 		t.Setenv("THINKINGSCRIPT_HOME", tmpHome)
-		t.Setenv("THINKINGSCRIPT__MODEL", "")
+		t.Setenv("THINKINGSCRIPT_MODEL", "")
 
 		maxTokens := 2048
 		scriptCfg := &ScriptConfig{
@@ -345,8 +345,8 @@ func TestResolve(t *testing.T) {
 	t.Run("env vars override frontmatter", func(t *testing.T) {
 		tmpHome := t.TempDir()
 		t.Setenv("THINKINGSCRIPT_HOME", tmpHome)
-		t.Setenv("THINKINGSCRIPT__MODEL", "env-model")
-		t.Setenv("THINKINGSCRIPT__ANTHROPIC__API_KEY", "sk-test-key")
+		t.Setenv("THINKINGSCRIPT_MODEL", "env-model")
+		t.Setenv("THINKINGSCRIPT_ANTHROPIC_API_KEY", "sk-test-key")
 
 		scriptCfg := &ScriptConfig{
 			Model: "frontmatter-model",
