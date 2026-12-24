@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/thinkingscript/cli/internal/config"
 	"github.com/spf13/cobra"
+	"github.com/thinkingscript/cli/internal/config"
 )
 
 var memoryCmd = &cobra.Command{

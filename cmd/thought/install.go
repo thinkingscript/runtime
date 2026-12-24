@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/thinkingscript/cli/internal/config"
 	"github.com/spf13/cobra"
+	"github.com/thinkingscript/cli/internal/config"
 )
 
 var installCmd = &cobra.Command{
