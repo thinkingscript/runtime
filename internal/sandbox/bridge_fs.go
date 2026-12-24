@@ -36,6 +36,47 @@ func (s *Sandbox) registerFS(vm *goja.Runtime) {
 		return vm.ToValue(string(data))
 	})
 
+	// readBytes returns the file as a Uint8Array, for content that isn't text.
+	fs.Set("readBytes", func(call goja.FunctionCall) goja.Value {
+		path := call.Argument(0).String()
+		resolved, err := s.resolvePath("read", path)
+		if err != nil {
+			throwError(vm, err.Error())
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			throwError(vm, fmt.Sprintf("fs.readBytes: %s not found", path))
+		}
+		if info.Size() > MaxReadSize {
+			throwError(vm, fmt.Sprintf("fs.readBytes: %s exceeds maximum read size (%d MB)", path, MaxReadSize>>20))
+		}
+		data, err := os.ReadFile(resolved)
+		if err != nil {
+			throwError(vm, fmt.Sprintf("fs.readBytes: %s not found", path))
+		}
+		return s.toBytes(vm, data)
+	})
+
+	// writeBytes writes a Uint8Array, ArrayBuffer or array of byte values.
+	fs.Set("writeBytes", func(call goja.FunctionCall) goja.Value {
+		path := call.Argument(0).String()
+		data, ok := bytesFrom(call.Argument(1))
+		if !ok {
+			throwError(vm, "fs.writeBytes: data must be a Uint8Array, ArrayBuffer or array of bytes")
+		}
+		if len(data) > MaxWriteSize {
+			throwError(vm, fmt.Sprintf("fs.writeBytes: content exceeds maximum write size (%d MB)", MaxWriteSize>>20))
+		}
+		resolved, err := s.resolvePath("write", path)
+		if err != nil {
+			throwError(vm, err.Error())
+		}
+		if err := os.WriteFile(resolved, data, 0644); err != nil {
+			throwError(vm, fmt.Sprintf("fs.writeBytes: cannot write %s", path))
+		}
+		return goja.Undefined()
+	})
+
 	fs.Set("writeFile", func(call goja.FunctionCall) goja.Value {
 		path := call.Argument(0).String()
 		content := call.Argument(1).String()

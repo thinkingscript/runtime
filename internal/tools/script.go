@@ -8,21 +8,21 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/thinkingscript/cli/internal/approval"
 	"github.com/thinkingscript/cli/internal/provider"
 	"github.com/thinkingscript/cli/internal/sandbox"
 	"github.com/thinkingscript/cli/internal/ui"
-	"github.com/charmbracelet/lipgloss"
 )
 
 type runScriptInput struct {
 	Code string `json:"code"`
 }
 
-func (r *Registry) registerScript(approver *approval.Approver, workDir, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, scriptName string) {
+func (r *Registry) registerScript(approver *approval.Approver, ask Ask, workDir, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, scriptName string) {
 	r.register(provider.ToolDefinition{
 		Name:        "run_script",
-		Description: "Execute JavaScript code in a sandboxed runtime. Has access to the filesystem (current directory read-only; workspace and memories read-write; memory.js read-write; other paths require user approval), HTTP, environment variables, and system info. Use this for all tasks: file I/O, data processing, HTTP requests, and transformations.",
+		Description: "Execute JavaScript code in a sandboxed runtime. Has access to the filesystem (current directory read-only; workspace and memories read-write; memory.js read-write; other paths require user approval), HTTP, environment variables, system info, installed programs (each needs user approval), and one-off questions to the model. Use this for all tasks: file I/O, data processing, HTTP requests, and transformations.",
 		InputSchema: provider.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]any{
@@ -58,6 +58,11 @@ func (r *Registry) registerScript(approver *approval.Approver, workDir, thoughtD
 			ApproveEnv:    approver.ApproveEnvRead,
 			ApproveNet:    approver.ApproveNet,
 			PromptInput:   approver.PromptInput,
+			ApproveExec:   approver.ApproveExec,
+			Ask:           ask,
+			Trace:         r.trace,
+			Stdin:         r.stdin,
+			Nested:        r.nested,
 			OnWrite: func(path, content string) {
 				if strings.HasPrefix(path, memoriesPrefix) {
 					name := filepath.Base(path)

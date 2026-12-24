@@ -313,11 +313,149 @@ func TestResolve(t *testing.T) {
 
 		resolved := Resolve(nil)
 
-		if resolved.Provider != "anthropic" {
-			t.Errorf("Provider = %q, want %q", resolved.Provider, "anthropic")
+		if resolved.Provider != "openai" {
+			t.Errorf("Provider = %q, want %q", resolved.Provider, "openai")
 		}
-		if resolved.Model != DefaultModel {
-			t.Errorf("Model = %q, want %q", resolved.Model, DefaultModel)
+		if resolved.Model != DefaultOpenAIModel {
+			t.Errorf("Model = %q, want %q", resolved.Model, DefaultOpenAIModel)
+		}
+	})
+
+	t.Run("anthropic agent needs no agent file", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+		t.Setenv("THINKINGSCRIPT__ANTHROPIC__API_KEY", "sk-ant-test")
+
+		resolved := Resolve(&ScriptConfig{Agent: "anthropic"})
+
+		if resolved.Provider != "anthropic" || resolved.Model != DefaultModel {
+			t.Errorf("resolved %s/%s, want anthropic/%s", resolved.Provider, resolved.Model, DefaultModel)
+		}
+		if resolved.APIKey != "sk-ant-test" {
+			t.Errorf("APIKey = %q, want the Anthropic key from the environment", resolved.APIKey)
+		}
+	})
+
+	t.Run("everything can come from the environment", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "gpt-6-luna")
+		t.Setenv("THINKINGSCRIPT__EFFORT", "low")
+		t.Setenv("THINKINGSCRIPT__MAX_TOKENS", "9000")
+		t.Setenv("THINKINGSCRIPT__OPENAI__API_KEY", "sk-test")
+		t.Setenv("THINKINGSCRIPT__OPENAI__API_BASE", "http://localhost:11434/v1")
+
+		resolved := Resolve(nil)
+
+		if resolved.Provider != "openai" || resolved.Model != "gpt-6-luna" {
+			t.Errorf("resolved %s/%s, want openai/gpt-6-luna", resolved.Provider, resolved.Model)
+		}
+		if resolved.Effort != "low" || resolved.MaxTokens != 9000 {
+			t.Errorf("effort/max_tokens = %s/%d, want low/9000", resolved.Effort, resolved.MaxTokens)
+		}
+		if resolved.APIKey != "sk-test" || resolved.APIBase != "http://localhost:11434/v1" {
+			t.Errorf("key/base = %q/%q, want them from the environment", resolved.APIKey, resolved.APIBase)
+		}
+	})
+
+	t.Run("saved config sets the default agent", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+		if err := EnsureHomeDir(); err != nil {
+			t.Fatal(err)
+		}
+		cfg := LoadConfig()
+		cfg.Agent = "openai"
+		if err := SaveConfig(cfg); err != nil {
+			t.Fatalf("SaveConfig() error = %v", err)
+		}
+		if err := SaveAgent("openai", &AgentConfig{Version: 1, Provider: "openai", Model: "gpt-6-luna"}); err != nil {
+			t.Fatal(err)
+		}
+
+		resolved := Resolve(nil)
+
+		if resolved.Provider != "openai" || resolved.Model != "gpt-6-luna" {
+			t.Errorf("resolved %s/%s, want openai/gpt-6-luna", resolved.Provider, resolved.Model)
+		}
+	})
+
+	t.Run("frontmatter model picks its provider", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+
+		resolved := Resolve(&ScriptConfig{Model: "claude-haiku-5-5"})
+		if resolved.Provider != "anthropic" || resolved.Model != "claude-haiku-5-5" {
+			t.Errorf("resolved %s/%s, want anthropic/claude-haiku-5-5", resolved.Provider, resolved.Model)
+		}
+
+		// An explicit agent still wins over the model's name.
+		resolved = Resolve(&ScriptConfig{Agent: "openai", Model: "claude-via-proxy"})
+		if resolved.Provider != "openai" {
+			t.Errorf("Provider = %q, want the explicit agent's provider", resolved.Provider)
+		}
+	})
+
+	t.Run("openrouter agent is built in and keeps keys apart", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "openrouter")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+		t.Setenv("THINKINGSCRIPT__OPENAI__API_KEY", "sk-openai")
+		t.Setenv("THINKINGSCRIPT__OPENAI__API_BASE", "http://localhost:1/v1")
+		t.Setenv("THINKINGSCRIPT__OPENROUTER__API_KEY", "sk-or-test")
+
+		resolved := Resolve(nil)
+
+		if resolved.Agent != "openrouter" || resolved.Provider != "openai" {
+			t.Errorf("resolved agent/provider %s/%s, want openrouter/openai", resolved.Agent, resolved.Provider)
+		}
+		if resolved.APIBase != OpenRouterAPIBase || resolved.Model != DefaultOpenRouterModel {
+			t.Errorf("base/model = %s/%s, want OpenRouter's", resolved.APIBase, resolved.Model)
+		}
+		if resolved.APIKey != "sk-or-test" {
+			t.Errorf("APIKey = %q, want the OpenRouter key and never the OpenAI one", resolved.APIKey)
+		}
+
+		// And the OpenRouter key stays out of plain OpenAI requests.
+		t.Setenv("THINKINGSCRIPT__AGENT", "openai")
+		if got := Resolve(nil); got.APIKey != "sk-openai" {
+			t.Errorf("openai APIKey = %q, want the OpenAI key", got.APIKey)
+		}
+	})
+
+	t.Run("vendor/model IDs run on openrouter", func(t *testing.T) {
+		t.Setenv("THINKINGSCRIPT_HOME", t.TempDir())
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+
+		resolved := Resolve(&ScriptConfig{Model: "google/gemini-4-neon"})
+		if resolved.Agent != "openrouter" || resolved.APIBase != OpenRouterAPIBase {
+			t.Errorf("resolved %s at %s, want openrouter", resolved.Agent, resolved.APIBase)
+		}
+	})
+
+	t.Run("budget comes from the runner, never the thought", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("THINKINGSCRIPT_HOME", home)
+		t.Setenv("THINKINGSCRIPT__AGENT", "")
+		t.Setenv("THINKINGSCRIPT__MODEL", "")
+		t.Setenv("THINKINGSCRIPT__BUDGET", "")
+
+		if got := Resolve(nil).Budget; got != DefaultBudget {
+			t.Errorf("default Budget = %d, want %d", got, DefaultBudget)
+		}
+
+		os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"budget": 250000}`), 0600)
+		if got := Resolve(nil).Budget; got != 250000 {
+			t.Errorf("Budget from config.json = %d, want 250000", got)
+		}
+
+		t.Setenv("THINKINGSCRIPT__BUDGET", "-1")
+		if got := Resolve(nil).Budget; got != -1 {
+			t.Errorf("Budget from env = %d, want -1 (no limit)", got)
 		}
 	})
 

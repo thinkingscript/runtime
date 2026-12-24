@@ -12,13 +12,27 @@ import (
 )
 
 const (
-	DefaultAgent         = "anthropic"
-	DefaultModel         = "claude-opus-5"
-	DefaultMaxTokens     = 16000
+	DefaultAgent = "openai"
+	// DefaultModel is the Anthropic default. Opus 5.5 rather than 5.6: 5.6 (like
+	// Fable 5.2) is only served to organizations with 30-day data retention on.
+	DefaultModel       = "claude-opus-5-5"
+	DefaultOpenAIModel = "gpt-6.3-astra"
+	// OpenRouter serves many providers' models through one account, over the
+	// same Responses API the openai provider speaks.
+	OpenRouterAPIBase      = "https://openrouter.ai/api/v1"
+	DefaultOpenRouterModel = "openai/gpt-6.3-astra"
+	// Responses stream, so the limit can leave real room for thinking plus a
+	// long script in one turn.
+	DefaultMaxTokens     = 64000
 	DefaultMaxIterations = 50
 	// DefaultEffort keeps everyday thoughts snappy and cheap. Thoughts that need
 	// more can raise it in frontmatter; the model still thinks adaptively either way.
 	DefaultEffort = "medium"
+	// DefaultBudget caps the tokens one run may spend across all its model
+	// calls. Generous for a normal thought, but it stops a runaway one.
+	DefaultBudget = 1_000_000
+	// DefaultRuns is how many run transcripts each thought keeps.
+	DefaultRuns = 20
 )
 
 type Config struct {
@@ -27,6 +41,12 @@ type Config struct {
 	MaxTokens     int    `json:"max_tokens"`
 	MaxIterations int    `json:"max_iterations"`
 	Effort        string `json:"effort"`
+	// Budget is the most tokens one run may spend. 0 means the default and a
+	// negative number means no limit.
+	Budget int64 `json:"budget,omitempty"`
+	// Runs is how many run transcripts each thought keeps. 0 means the
+	// default and a negative number turns recording off.
+	Runs int `json:"runs,omitempty"`
 }
 
 type AgentConfig struct {
@@ -42,10 +62,24 @@ type ScriptConfig struct {
 	Model     string `json:"model" yaml:"model"`
 	MaxTokens *int   `json:"max_tokens" yaml:"max_tokens"`
 	Effort    string `json:"effort" yaml:"effort"`
+	// Permissions is what the thought says it needs. Only things that mean the
+	// same on every machine belong here; see Permissions.
+	Permissions Permissions `json:"permissions" yaml:"permissions"`
+}
+
+// Permissions a thought declares in its frontmatter, so the user can approve
+// them in one go instead of being interrupted mid-run. Limits, paths and
+// anything else particular to one machine are deliberately not declarable:
+// those are settings of whoever runs the thought.
+type Permissions struct {
+	Net  []string `json:"net" yaml:"net"`   // hosts, e.g. api.github.com or *.github.com
+	Env  []string `json:"env" yaml:"env"`   // names of environment variables
+	Exec []string `json:"exec" yaml:"exec"` // programs, e.g. git
 }
 
 // ResolvedConfig holds the final merged configuration.
 type ResolvedConfig struct {
+	Agent         string // name of the agent these settings came from
 	Provider      string
 	APIKey        string
 	APIBase       string
@@ -53,6 +87,8 @@ type ResolvedConfig struct {
 	MaxTokens     int
 	MaxIterations int
 	Effort        string
+	Budget        int64 // tokens per run; <= 0 means no limit
+	Runs          int   // transcripts kept per thought; <= 0 means don't record
 }
 
 func HomeDir() string {
@@ -156,6 +192,40 @@ func LoadConfig() *Config {
 	return cfg
 }
 
+// builtinAgents are the agents that work without a file in agents/. A file
+// with the same name overrides any of these fields.
+var builtinAgents = map[string]AgentConfig{
+	"openai":     {Provider: "openai", Model: DefaultOpenAIModel},
+	"anthropic":  {Provider: "anthropic", Model: DefaultModel},
+	"openrouter": {Provider: "openai", APIBase: OpenRouterAPIBase, Model: DefaultOpenRouterModel},
+}
+
+// BuiltinAgent returns the built-in definition of an agent, if it has one.
+func BuiltinAgent(name string) (AgentConfig, bool) {
+	a, ok := builtinAgents[name]
+	return a, ok
+}
+
+// DefaultModelFor returns the model an agent uses when none is configured.
+func DefaultModelFor(agentName string) string {
+	if a, ok := builtinAgents[agentName]; ok {
+		return a.Model
+	}
+	return DefaultOpenAIModel
+}
+
+// SaveConfig writes the global config with 0600 permissions.
+func SaveConfig(cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling config: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(HomeDir(), "config.json"), data, 0600); err != nil {
+		return fmt.Errorf("writing config: %w", err)
+	}
+	return nil
+}
+
 func LoadAgent(name string) *AgentConfig {
 	agent := &AgentConfig{}
 	path := filepath.Join(HomeDir(), "agents", name+".json")
@@ -192,6 +262,12 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 	agentName := cfg.Agent
 	if scriptCfg != nil && scriptCfg.Agent != "" {
 		agentName = scriptCfg.Agent
+	} else if scriptCfg != nil && scriptCfg.Model != "" {
+		// A thought that names a model but no agent runs on that model's
+		// provider, whatever the default agent is.
+		if a := agentForModel(scriptCfg.Model); a != "" {
+			agentName = a
+		}
 	}
 	if v := getEnv("AGENT"); v != "" {
 		agentName = v
@@ -207,14 +283,47 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 		MaxTokens:     cfg.MaxTokens,
 		MaxIterations: cfg.MaxIterations,
 		Effort:        cfg.Effort,
+		Budget:        cfg.Budget,
+	}
+	if resolved.Budget == 0 {
+		resolved.Budget = DefaultBudget
+	}
+	// The budget is the runner's setting: config and environment only.
+	if v := getEnv("BUDGET"); v != "" {
+		var n int64
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n != 0 {
+			resolved.Budget = n
+		}
 	}
 
-	// Apply defaults if agent file didn't set them
+	// Like the budget, transcripts are the runner's setting.
+	resolved.Runs = cfg.Runs
+	if resolved.Runs == 0 {
+		resolved.Runs = DefaultRuns
+	}
+	if v := getEnv("RUNS"); v != "" {
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+			resolved.Runs = n
+		}
+	}
+
+	// Fill what the agent file left out from the built-in agent of that name.
+	builtin := builtinAgents[agentName]
 	if resolved.Provider == "" {
-		resolved.Provider = "anthropic"
+		resolved.Provider = builtin.Provider
+	}
+	if resolved.Provider == "" {
+		resolved.Provider = "openai"
+	}
+	if resolved.APIBase == "" {
+		resolved.APIBase = builtin.APIBase
 	}
 	if resolved.Model == "" {
-		resolved.Model = DefaultModel
+		resolved.Model = builtin.Model
+	}
+	if resolved.Model == "" {
+		resolved.Model = DefaultOpenAIModel
 	}
 
 	// Apply frontmatter overrides
@@ -246,14 +355,38 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 	if v := getEnv("ANTHROPIC__API_KEY"); v != "" {
 		resolved.APIKey = v
 	}
-	if v := getEnv("OPENAI__API_KEY"); v != "" && resolved.Provider == "openai" {
-		resolved.APIKey = v
+	// OpenRouter speaks the OpenAI protocol but has its own key, and an OpenAI
+	// key must never be sent to it (or the other way round).
+	if agentName == "openrouter" {
+		if v := getEnv("OPENROUTER__API_KEY"); v != "" {
+			resolved.APIKey = v
+		}
+	} else if resolved.Provider == "openai" {
+		if v := getEnv("OPENAI__API_KEY"); v != "" {
+			resolved.APIKey = v
+		}
+		if v := getEnv("OPENAI__API_BASE"); v != "" {
+			resolved.APIBase = v
+		}
 	}
-	if v := getEnv("OPENAI__API_BASE"); v != "" && resolved.Provider == "openai" {
-		resolved.APIBase = v
-	}
+	resolved.Agent = agentName
 
 	return resolved
+}
+
+// agentForModel names the built-in agent that serves a model ID, or "" when
+// the ID doesn't say.
+func agentForModel(model string) string {
+	switch {
+	case strings.Contains(model, "/"):
+		// "vendor/model" is how OpenRouter names models.
+		return "openrouter"
+	case strings.HasPrefix(model, "claude-"):
+		return "anthropic"
+	case strings.HasPrefix(model, "gpt-"):
+		return "openai"
+	}
+	return ""
 }
 
 func getEnv(key string) string {

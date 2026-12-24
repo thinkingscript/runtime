@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/thinkingscript/cli/internal/provider"
+	"github.com/thinkingscript/cli/internal/trace"
 )
 
 type writeStdoutInput struct {
@@ -36,6 +37,7 @@ func (r *Registry) registerStdio() {
 		if err != nil {
 			return "", fmt.Errorf("writing to stdout: %w", err)
 		}
+		r.trace.Event("stdout", map[string]any{"text": trace.Clip(args.Content, trace.MaxInput)})
 		return "ok", nil
 	}, nil) // no approval needed
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/thinkingscript/cli/internal/trace"
 )
 
 func (s *Sandbox) registerProcess(vm *goja.Runtime) {
@@ -16,6 +17,7 @@ func (s *Sandbox) registerProcess(vm *goja.Runtime) {
 	})
 
 	process.Set("args", vm.ToValue(s.cfg.Args))
+	process.Set("stdin", vm.ToValue(s.cfg.Stdin))
 
 	process.Set("exit", func(call goja.FunctionCall) goja.Value {
 		code := 0
@@ -42,6 +44,7 @@ func (s *Sandbox) registerProcess(vm *goja.Runtime) {
 	stdout.Set("write", func(call goja.FunctionCall) goja.Value {
 		text := call.Argument(0).String()
 		fmt.Fprint(os.Stdout, text)
+		s.cfg.Trace.Event("stdout", map[string]any{"text": trace.Clip(text, trace.MaxInput)})
 		return goja.Undefined()
 	})
 	process.Set("stdout", stdout)

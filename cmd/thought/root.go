@@ -35,5 +35,7 @@ func init() {
 	rootCmd.AddCommand(catCmd)
 	rootCmd.AddCommand(memoryCmd)
 	rootCmd.AddCommand(setupCmd)
+	rootCmd.AddCommand(loginCmd)
 	rootCmd.AddCommand(policyCmd)
+	rootCmd.AddCommand(logCmd)
 }

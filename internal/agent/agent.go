@@ -9,22 +9,28 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/thinkingscript/cli/internal/approval"
 	"github.com/thinkingscript/cli/internal/provider"
 	"github.com/thinkingscript/cli/internal/tools"
+	"github.com/thinkingscript/cli/internal/trace"
 	"github.com/thinkingscript/cli/internal/ui"
-	"github.com/charmbracelet/lipgloss"
 )
 
 const systemPromptTemplate = `You are think, a script interpreter that executes natural language scripts.
 
 The user's message contains the contents of a script file. Your job is to
 accomplish exactly what the script describes by using the tools available to you.
-You do NOT generate code — you ARE the runtime. Use tools to produce results.
+You are the runtime, not a code generator: the person who ran the script wants
+its result, not a program or an explanation of how you would get it.
 
-Start working IMMEDIATELY. Your very first response MUST include a tool call.
-Do not narrate, plan, or deliberate before acting — just do the task. All
-input you need (stdin, arguments) is already in the user message.
+Nobody is in the conversation to answer questions, so act on the script right
+away and see it through. All the input you have (stdin, arguments) is already
+in the user message. When you need something only the user can supply, ask
+with input.prompt() from a script.
+
+Independent run_script calls can go out together in one response; they run in
+the order you list them.
 
 ## Your tools
 
@@ -102,11 +108,38 @@ input you need (stdin, arguments) is already in the user message.
     console.error(...args) (writes to stderr)
     process.cwd() → string
     process.args → [string]
+    process.stdin → string (everything piped into the run; "" if nothing was)
     process.exit(code)
     process.sleep(ms) (pause execution, respects Ctrl+C)
     process.stdout.write(text) (write directly to stdout from JS)
     require(path) → module.exports (CommonJS module loading)
     agent.resume(context) → signals back to you with a message
+    agent.ask(prompt, options?) → string
+      Ask the model one question and get its answer back as a string, without
+      handing over control. options: {files: [path, ...]} shows it images,
+      PDFs or text files. This is how to look at an image or a PDF, and how
+      memory.js can make one judgment call (classify this, extract that,
+      summarize these) while staying in charge. The model sees only what you
+      pass, so put everything it needs in the prompt and say exactly what
+      format to reply in. Each call costs tokens; don't use it for work plain
+      JavaScript can do.
+    fs.readBytes(path) → Uint8Array (for files that aren't text)
+    fs.writeBytes(path, bytes) (Uint8Array, ArrayBuffer, or array of bytes)
+      net.fetch also takes {binary: true} to get the body as a Uint8Array,
+      and accepts a Uint8Array as a request body.
+    exec.run(program, args?, options?) → {code, stdout, stderr, truncated}
+      Run a program installed on this machine, e.g.
+        exec.run("git", ["log", "--oneline", "-5"])
+      There is no shell: args is an array and nothing in it is interpreted,
+      so no pipes, globs, redirects or $VARIABLES — do that work in
+      JavaScript. options: {stdin: string, cwd: path, timeout: ms (default
+      60000)}. A non-zero exit code is returned, not thrown; check code.
+      The user is asked to approve each program the first time, and approval
+      covers that program with any arguments. Reach for a program when it
+      does something the sandbox can't (git, ffmpeg, a CLI the user named);
+      for files and HTTP, use fs and net, which need no extra approval.
+      If a program isn't installed, say so rather than working around it
+      with a different one the user didn't ask for.
 
   Script composition: Scripts can call agent.resume() to signal back to you.
   Use this to delegate complex parsing or decisions to a script, then receive
@@ -130,7 +163,8 @@ input you need (stdin, arguments) is already in the user message.
 If data was piped into the script (e.g., "cat file | think transform.thought"),
 it appears in the user message after "Stdin:". If command-line arguments were
 passed, they appear after "Arguments:". If neither section is present, nothing
-was piped and no arguments were given — do NOT try to read stdin.
+was piped and no arguments were given. Scripts see the same data as
+process.stdin and process.args.
 
 ## Directories
 
@@ -245,12 +279,12 @@ handle these dynamically — never hardcode values from when you wrote it.
   var apiKey = env.get("API_KEY");
   // User will be prompted for approval on first access
 
-**Stdin** (piped data):
-  // IMPORTANT: Stdin is NOT available in memory.js!
-  // Stdin is captured before memory.js runs and only appears in the
-  // agent prompt. For stdin-heavy thoughts, memory.js should call:
-  agent.resume("need to process stdin: " + description);
-  // Then you (the agent) handle the stdin data from the prompt.
+**Stdin** (piped data, process.stdin):
+  var text = process.stdin;   // "" when nothing was piped
+  process.stdout.write(text.toUpperCase());
+  // A thought that transforms its input can be a plain filter in memory.js.
+  // When the transformation needs judgment, memory.js can call agent.ask()
+  // for that one part, or agent.resume() to hand the whole thing to you.
 
 **Files** (fs.readFile):
   var config = JSON.parse(fs.readFile("config.json"));
@@ -258,7 +292,7 @@ handle these dynamically — never hardcode values from when you wrote it.
 
 When writing memory.js, think about what varies between runs:
 - If only arguments change → use process.args
-- If stdin is the main input → delegate to agent.resume()
+- If stdin is the main input → use process.stdin
 - If env vars are needed → use env.get() (approval required)
 - If reading user files → use fs.readFile()
 
@@ -267,7 +301,8 @@ When writing memory.js, think about what varies between runs:
 Use fs.writeFile with the memory.js path shown above.
 
 memory.js has access to all bridges:
-- fs, net, env, sys, console, process
+- fs, net, env, sys, exec, console, process
+- agent.ask(prompt, options) — one question to the model; memory.js stays in control
 - agent.resume(context) — transfer control back to you
 - require(path) — load CommonJS modules (use full path)
 
@@ -321,27 +356,26 @@ Common patterns:
 
 ## Rules
 
-1. ONLY use write_stdout to produce output. Any text you generate outside
-   of tool calls is debug info on stderr — the user won't see it as output.
+1. write_stdout is the only way to produce output. Stdout may be piped into
+   another program, so it carries the script's result and nothing else. Text
+   you write outside of tool calls goes to stderr as a progress note.
 2. Be literal and precise. If the script says "print hello world", call
-   write_stdout with exactly "hello world\n". Don't embellish.
-3. Be efficient. Accomplish the task in as few tool calls as possible.
-   Combine as much work as you can into a single run_script call.
-4. If something fails (a service is down, a URL errors, a resource is
-   denied), do NOT give up. Try alternative approaches. If you truly
-   cannot proceed, explain what you needed and ask the user if they have
-   an alternative in mind. Record failures in workspace notes so future
-   runs can skip broken approaches.
-5. When done, stop calling tools. Do not call write_stdout with status
-   messages like "Done!" unless the script asked for that.
-6. If the script is ambiguous, prefer the simplest interpretation.
-7. IMPORTANT: You ARE the runtime. There is no shell access and no
-   Node.js built-ins. ALL your logic MUST be inline JavaScript in
-   run_script calls using the listed globals. You have fs for files,
-   net for HTTP, env for config, sys for system info, and require()
-   for loading CommonJS modules from the filesystem. Do NOT use
-   Node.js built-in modules (fs, path, http, etc) — they do not
-   exist. Use the sandbox globals instead.`
+   write_stdout with exactly "hello world\n". Don't embellish, and don't add
+   status messages like "Done!" unless the script asked for them.
+3. Each tool call is a round trip the user waits on, so put as much work as
+   makes sense into one run_script call rather than many small ones.
+4. When something fails (a service is down, a URL errors, a resource is
+   denied), try other approaches before giving up. Check that what you are
+   about to print is actually right — a wrong answer on stdout is worse than
+   an honest error. If you truly cannot proceed, say what you needed, on
+   stderr or through input.prompt(). Record failures in workspace notes so
+   future runs can skip broken approaches.
+5. If the script is ambiguous, prefer the simplest interpretation.
+6. There is no shell and no Node.js built-in modules ("fs", "path", "http"
+   and the rest do not exist). All logic is inline JavaScript in run_script
+   calls, using the sandbox globals listed above: fs for files, net for HTTP,
+   env for config, sys for system info, and require() for CommonJS modules
+   from the filesystem.`
 
 const memoriesPrompt = `
 
@@ -369,6 +403,10 @@ var (
 	toolStyle  = ui.Renderer.NewStyle().Foreground(lipgloss.Color("39"))
 )
 
+// RequestedPrefix marks a resume context that came from outside the run (the
+// --resume flag) instead of from memory.js.
+const RequestedPrefix = "requested: "
+
 type Agent struct {
 	provider      provider.Provider
 	registry      *tools.Registry
@@ -383,10 +421,19 @@ type Agent struct {
 	memoryJSPath  string
 	cacheMode     string
 	resumeContext string
+	budget        *Budget
+	trace         *trace.Recorder
 }
 
-func New(p provider.Provider, r *tools.Registry, model, effort string, maxTokens, maxIterations int, scriptName, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, cacheMode, resumeContext string) *Agent {
+// SetTrace records the agent's steps in the run's transcript.
+func (a *Agent) SetTrace(rec *trace.Recorder) { a.trace = rec }
+
+func New(p provider.Provider, r *tools.Registry, model, effort string, maxTokens, maxIterations int, scriptName, thoughtDir, workspaceDir, memoriesDir, memoryJSPath, cacheMode, resumeContext string, budget *Budget) *Agent {
+	if budget == nil {
+		budget = NewBudget(0)
+	}
 	return &Agent{
+		budget:        budget,
 		provider:      p,
 		registry:      r,
 		model:         model,
@@ -443,6 +490,14 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			fullPrompt += "so future runs can handle this without calling you. For simple tasks, "
 			fullPrompt += "write a complete solution. For complex tasks, write what you can and "
 			fullPrompt += "use agent.resume() for parts that need more work."
+		} else if strings.HasPrefix(a.resumeContext, RequestedPrefix) {
+			// Somebody outside the run asked for a fix with --resume
+			fullPrompt += "Whoever ran this thought asked for it to be corrected:\n\n"
+			fullPrompt += strings.TrimPrefix(a.resumeContext, RequestedPrefix)
+			fullPrompt += "\n\nmemory.js was not run this time. Read it to see what it does now. "
+			fullPrompt += "Every past run is recorded as a JSONL transcript in " + filepath.Join(a.thoughtDir, "runs") + " "
+			fullPrompt += "(newest file last); read the latest ones if you need to see what went wrong. "
+			fullPrompt += "Do the task correctly for this input, then update memory.js so later runs get it right without you."
 		} else if strings.HasPrefix(a.resumeContext, "memory.js error:") {
 			// Runtime error in memory.js
 			fullPrompt += "memory.js threw an error:\n\n"
@@ -469,19 +524,29 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 	labelStyle := ui.Renderer.NewStyle().Foreground(lipgloss.Color("245"))
 	fmt.Fprintf(os.Stderr, "\n%s %s %s\n", agentStyle.Render("●"), nameStyle.Render(a.scriptName), labelStyle.Render("agent"))
 
+	// The system prompt is built once and stays fixed for the whole run. The
+	// model edits its memories as it works; reloading them here mid-run would
+	// rewrite the prompt under a conversation in progress, which the API rejects
+	// once thinking has been replayed, and would throw away the prompt cache.
+	memories := ""
+	if a.cacheMode == "persist" {
+		memories = fmt.Sprintf(memoriesPrompt, a.memoriesDir, a.loadMemories())
+	}
+	system := fmt.Sprintf(systemPromptTemplate, a.workspaceDir, a.memoriesDir, a.memoryJSPath, memories)
+	a.trace.Event("agent", map[string]any{"model": a.model, "effort": a.effort, "prompt": trace.Clip(fullPrompt, trace.MaxInput)})
+
 	for i := 0; i < a.maxIterations; i++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
-		stopSpinner := ui.Spinner("  Thinking...")
-		memories := ""
-		if a.cacheMode == "persist" {
-			memories = fmt.Sprintf(memoriesPrompt, a.memoriesDir, a.loadMemories())
+		if err := a.budget.Check(); err != nil {
+			return err
 		}
+		stopSpinner := ui.Spinner("  Thinking...")
 		resp, err := a.provider.Chat(ctx, provider.ChatParams{
 			Model:     a.model,
-			System:    fmt.Sprintf(systemPromptTemplate, a.workspaceDir, a.memoriesDir, a.memoryJSPath, memories),
+			System:    system,
 			Messages:  messages,
 			Tools:     a.registry.Definitions(),
 			MaxTokens: a.maxTokens,
@@ -494,27 +559,41 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 
 		// Process response blocks
 		var toolUses []provider.ContentBlock
+		var said []string
 		for _, block := range resp.Content {
 			switch block.Type {
-			case "text":
+			case "text", "progress":
 				if block.Text != "" {
 					fmt.Fprintln(os.Stderr, debugStyle.Render(block.Text))
+					said = append(said, block.Text)
 				}
 			case "tool_use":
 				toolUses = append(toolUses, block)
 			}
 		}
 
+		// Count what the step cost. If that used up the budget, the turn that
+		// was paid for still gets acted on; the next step is the one refused.
+		_ = a.budget.Spend(resp.Usage)
+		a.trace.Event("step", map[string]any{
+			"text":          trace.Clip(strings.Join(said, "\n"), trace.MaxDetail),
+			"stop":          resp.StopReason,
+			"input_tokens":  resp.Usage.InputTokens,
+			"output_tokens": resp.Usage.OutputTokens,
+		})
+
+		// A cut-off turn can end in a half-written tool call, so nothing in it runs.
+		if resp.StopReason == "max_tokens" {
+			return fmt.Errorf("response was cut off at max_tokens (%d) — raise max_tokens or lower effort", a.maxTokens)
+		}
+
 		// If no tool calls, we're done
-		if len(toolUses) == 0 {
-			if resp.StopReason == "max_tokens" {
-				return fmt.Errorf("response was cut off at max_tokens (%d) — raise max_tokens or lower effort", a.maxTokens)
-			}
+		if resp.StopReason != "tool_use" || len(toolUses) == 0 {
 			return nil
 		}
 
-		// Add assistant message with all content blocks
-		messages = append(messages, provider.NewAssistantMessage(resp.Content...))
+		// Add the assistant turn to history exactly as the provider returned it
+		messages = append(messages, resp.AssistantMessage())
 
 		// Execute each tool call and collect results
 		var resultBlocks []provider.ContentBlock
@@ -526,28 +605,41 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			fmt.Fprintf(os.Stderr, "  %s %s\n", toolStyle.Render("▸"), debugStyle.Render(displayName)) // Triangle for scripts
 			printToolInput(tu.ToolName, tu.Input)
 
+			a.trace.Event("tool", map[string]any{"name": tu.ToolName, "input": toolInput(tu.Input)})
 			result, err := a.registry.Execute(ctx, tu.ToolName, tu.Input)
 			if err != nil {
+				a.trace.Event("tool_result", map[string]any{"name": tu.ToolName, "error": trace.Clip(err.Error(), trace.MaxDetail)})
 				if ctx.Err() != nil || errors.Is(err, approval.ErrInterrupted) {
 					return err
 				}
 				fmt.Fprintf(os.Stderr, "    %s %s\n", errorStyle.Render("error:"), err.Error())
 				resultBlocks = append(resultBlocks, provider.NewToolResultBlock(tu.ToolUseID, err.Error(), true))
 			} else {
+				a.trace.Event("tool_result", map[string]any{"name": tu.ToolName, "result": trace.Clip(result, trace.MaxDetail)})
 				resultBlocks = append(resultBlocks, provider.NewToolResultBlock(tu.ToolUseID, result, false))
 			}
 		}
 
 		// Send tool results back
 		messages = append(messages, provider.NewUserMessage(resultBlocks...))
-
-		// If stop reason is end_turn (not tool_use), we're done
-		if resp.StopReason == "end_turn" {
-			return nil
-		}
 	}
 
 	return fmt.Errorf("agent loop exceeded maximum iterations (%d)", a.maxIterations)
+}
+
+// toolInput is a tool call's input as it goes in the transcript: the fields
+// the model sent, each clipped to a readable size.
+func toolInput(input json.RawMessage) any {
+	var fields map[string]any
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return trace.Clip(string(input), trace.MaxInput)
+	}
+	for k, v := range fields {
+		if s, ok := v.(string); ok {
+			fields[k] = trace.Clip(s, trace.MaxInput)
+		}
+	}
+	return fields
 }
 
 var codeStyle = ui.Renderer.NewStyle().Foreground(lipgloss.Color("242"))

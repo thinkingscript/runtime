@@ -12,7 +12,7 @@ Repo: `thinkingscript/cli`.
 
 ```bash
 # 1. Set your API key
-export THINKINGSCRIPT__ANTHROPIC__API_KEY=sk-ant-...
+export THINKINGSCRIPT__OPENAI__API_KEY=sk-...
 
 # 2. Build
 make build
@@ -34,7 +34,8 @@ cmd/thought/cache.go     → `thought cache` subcommand
 cmd/thought/build.go     → `thought build` subcommand
 internal/agent/          → Core agent loop (provider-agnostic)
 internal/boot/           → memory.js execution logic
-internal/provider/       → Provider interface + Anthropic adapter
+internal/provider/       → Provider interface + OpenAI (Responses API, the default) and Anthropic adapters
+internal/login/          → Browser sign-in (OpenRouter OAuth PKCE); used by `thought login` and `thought setup`
 internal/config/         → Home dir, config.json, agents, fingerprinting
 internal/script/         → Script parser (shebang + frontmatter + prompt)
 internal/tools/          → Tool registry + implementations (stdio, script)
@@ -60,6 +61,7 @@ The goal is **convergence**: thoughts should evolve toward static `memory.js` th
 ├── memory.js       # Static script (runs first, no agent needed if it works)
 ├── workspace/      # Agent's scratch space (modules, temp files, caches)
 ├── memories/       # Text memories (injected into agent prompt)
+├── runs/           # One JSONL transcript per recent run (read-only to the thought)
 └── policy.json     # Approval policy (agent CANNOT modify this)
 ```
 
@@ -99,7 +101,7 @@ The JS runtime uses `github.com/dop251/goja` (pure Go, no CGo) with `goja_nodejs
 - `bridge_env.go` — `env.get(name)` (prompts user for approval)
 - `bridge_sys.go` — `sys.platform()`, `sys.arch()`, `sys.cpus()`, `sys.totalmem()`, `sys.freemem()`, `sys.uptime()`, `sys.loadavg()` (system introspection)
 - `bridge_console.go` — `console.log`, `console.error` → stderr
-- `bridge_process.go` — `process.cwd()`, `process.args`, `process.exit(code)`
+- `bridge_process.go` — `process.cwd()`, `process.args`, `process.stdin`, `process.exit(code)`
 - `bridge_agent.go` — `agent.resume(context?)` — transfers control to the agent
 
 Key details:
@@ -184,6 +186,18 @@ When modifying the system prompt, be direct and explicit — especially for smal
 - **Convergence goal**: The agent should write/improve memory.js so it eventually handles everything without agent intervention.
 - **policy.json is untouchable**: The agent can never modify policy.json — this prevents privilege escalation.
 - **Provider interface**: Agent loop is decoupled from any specific LLM SDK.
+- **History is append-only**: Within one run the system prompt, tool list and earlier messages never change, and each assistant turn is replayed in the provider's own form (`Message.Native`). Current models bind their reasoning to the conversation and reject an edited prefix; it also keeps the prompt cache warm. Memories are read once, at the start of the run.
+- **Tools run only on `tool_use`**: A turn cut off at `max_tokens` can end in a half-written tool call, so nothing in it runs.
+- **Keys stay with their provider**: `openrouter` is the OpenAI adapter pointed at OpenRouter. An OpenAI key is never sent to OpenRouter or the reverse — see the env handling in `config.Resolve` and `missingCredentials` in `cmd/think/root.go`.
+- **Sign-in uses official flows only**: OpenRouter's PKCE flow, Anthropic's `ant auth login`. Don't reuse another app's OAuth client (e.g. Codex or Claude Code subscription logins).
+- **The stdlib is the perimeter**: Thoughts are small, tight programs; the runtime's job is to guard the boundary. Every effect on the outside world goes through a sandbox global (`fs`, `net`, `env`, `exec`, `agent`, `input`), and each is gated by the policy. Keep that list short. No plugin system: extension is `require()`'d JS or an approved program.
+- **Frontmatter is the program, config is the runtime**: Frontmatter travels with a thought to other machines, so it holds only what the program needs (`permissions`: hosts, env var *names*, programs). Anything about one machine or one person — paths, budgets, unattended mode, keys — lives in config, env vars and policy files, never in frontmatter.
+- **`exec.run` has no shell**: argv only, approved per program (by name on PATH, or by exact absolute path), with model credentials stripped from the environment.
+- **Every run leaves a transcript**: `internal/trace` appends JSON lines to `thoughts/<name>/runs/` — input, the `memory.js` code, each sandbox call (wrapped generically in `sandbox/trace.go`), agent steps, tool calls, stdout, and an `end` line saying whether `memory.js` or the agent handled it. `thought log <name>` prints one. Evals and self-improvement are built from that plus `think --resume "<note>"`, not from a framework: the judge is any program that reads a transcript. A new sandbox global that touches the outside must be added to `tracedGlobals`.
+- **A thought is a filter**: args and stdin in (`process.args`, `process.stdin`), stdout and exit code out. Both are available to `memory.js`.
+- **Thoughts run thoughts with `exec.run("think", …)`**: no test or eval command; see `examples/test.md`. Only the `think`/`thought` beside the running binary inherit `THINKINGSCRIPT_*` and the key variables (`isRuntime` in `sandbox/bridge_exec.go`, by file, never by name). `nestedRuns` in `cmd/think/root.go` keeps a nested run inside the outer one: remaining budget passed down, usage reported back through `THINKINGSCRIPT__USAGE_FILE`, unattended inherited, depth capped at 3, and `thought policy add/rm` refuse when `THINKINGSCRIPT__DEPTH` is set.
+- **One budget per run**: every model call (agent steps and `agent.ask`) spends from the same `agent.Budget`.
+- **Models move fast**: Default model IDs live in `internal/config/config.go`, the setup menu in `cmd/thought/setup.go`, and per-model request features in `featuresFor` (`internal/provider/anthropic.go`). Look up current IDs before changing them.
 - **Keep primitives simple**: Small, focused tools that stack on each other. Don't over-architect.
 - **`think` is the interpreter**, **`thought` is the management tool**. Scripts are `.thought` files, shebangs are `#!/usr/bin/env think`.
 - Config precedence: env vars (`THINKINGSCRIPT__*`) > frontmatter > `~/.thinkingscript/` > defaults.
@@ -214,7 +228,7 @@ Home dir: `~/.thinkingscript/` (overridable via `THINKINGSCRIPT_HOME`).
 ~/.thinkingscript/
   config.json              # Global settings (agent, max_tokens, max_iterations, effort)
   policy.json              # Global default policy (net, env, paths)
-  agents/                  # Provider configs (anthropic.json, local.json, etc.)
+  agents/                  # Provider configs (openai.json, anthropic.json, local.json, etc.)
   bin/                     # Installed thought binaries (added to PATH)
   thoughts/
     <name>/
@@ -233,14 +247,18 @@ Config env vars use the `THINKINGSCRIPT__` prefix (double underscore):
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `THINKINGSCRIPT_HOME` | Override home directory | `~/.thinkingscript` |
-| `THINKINGSCRIPT__AGENT` | Agent name to use | `anthropic` |
+| `THINKINGSCRIPT__AGENT` | Agent name to use | `openai` |
 | `THINKINGSCRIPT__MODEL` | Model override | Agent's model |
-| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `16000` |
+| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens per response | `64000` |
 | `THINKINGSCRIPT__EFFORT` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| `THINKINGSCRIPT__BUDGET` | Most tokens one run may spend; `-1` = no limit | `1000000` |
+| `THINKINGSCRIPT__UNATTENDED` | `1` = never prompt, deny what isn't already allowed | off |
+| `THINKINGSCRIPT__RUNS` | Run transcripts kept per thought; `-1` = record none | `20` |
 | `THINKINGSCRIPT__CACHE` | Cache mode: `persist`, `ephemeral`, `off` | `persist` |
-| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | — |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI-compatible API key | — |
 | `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI-compatible base URL | — |
+| `THINKINGSCRIPT__OPENROUTER__API_KEY` | OpenRouter API key (only used by the `openrouter` agent) | — |
+| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | — |
 
 Note: `THINKINGSCRIPT_HOME` uses a single underscore (it's not a config override, it's a path).
 
@@ -285,7 +303,7 @@ Use direnv for local development. The `.env` file sets up PATH and environment:
 # .env (loaded by direnv)
 PATH="$PWD/bin:$PATH"
 THINKINGSCRIPT_HOME="./home"
-THINKINGSCRIPT__ANTHROPIC__API_KEY="sk-ant-..."
+THINKINGSCRIPT__OPENAI__API_KEY="sk-..."
 ```
 
 Make sure direnv is configured to load `.env` files, then:
@@ -318,7 +336,7 @@ ThinkingScript spans multiple repos that need to stay in sync:
 
 When making changes:
 1. Update all affected repos in the same session
-2. Test the full flow: `curl install.sh | sh` → `thought setup` → `think hi.txt`
+2. Test the full flow: `curl install.sh | sh` → `thought login` → `think hi.txt`
 3. Check that URLs, file extensions, and command names match everywhere
 4. Push to all repos before considering the change "done"
 
@@ -334,7 +352,7 @@ rm -rf ~/.thinkingscript
 curl -fsSL https://thinkingscript.com/install.sh | sh
 
 # Setup
-thought setup
+thought login
 
 # First run
 think https://thinkingscript.com/hi.txt

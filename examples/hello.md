@@ -1,7 +1,7 @@
 #!/usr/bin/env think
 
 ---
-model: claude-haiku-4-5
+model: gpt-6-luna
 ---
 
 Print "hello world" and exit

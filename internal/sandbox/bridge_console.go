@@ -5,22 +5,29 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/thinkingscript/cli/internal/trace"
 )
 
 func (s *Sandbox) registerConsole(vm *goja.Runtime) {
 	console := vm.NewObject()
 
 	console.Set("log", func(call goja.FunctionCall) goja.Value {
-		fmt.Fprintln(s.cfg.Stderr, formatArgs(vm, call.Arguments))
+		s.log(formatArgs(vm, call.Arguments))
 		return goja.Undefined()
 	})
 
 	console.Set("error", func(call goja.FunctionCall) goja.Value {
-		fmt.Fprintln(s.cfg.Stderr, formatArgs(vm, call.Arguments))
+		s.log(formatArgs(vm, call.Arguments))
 		return goja.Undefined()
 	})
 
 	vm.Set("console", console)
+}
+
+// log writes a console line to stderr and to the transcript.
+func (s *Sandbox) log(line string) {
+	fmt.Fprintln(s.cfg.Stderr, line)
+	s.cfg.Trace.Event("log", map[string]any{"text": trace.Clip(line, trace.MaxDetail)})
 }
 
 func formatArgs(vm *goja.Runtime, args []goja.Value) string {

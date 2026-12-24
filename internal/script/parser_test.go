@@ -334,3 +334,30 @@ func TestParsePath(t *testing.T) {
 		t.Errorf("Path = %q, want %q", parsed.Path, path)
 	}
 }
+
+func TestParseDeclaredPermissions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "deploy.md")
+	os.WriteFile(path, []byte(`#!/usr/bin/env think
+---
+permissions:
+  net: [api.github.com, "*.githubusercontent.com"]
+  env: [GITHUB_TOKEN]
+  exec: [git]
+budget: 5
+---
+Summarize the open pull requests.
+`), 0644)
+
+	parsed, err := Parse(path)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	p := parsed.Config.Permissions
+	if len(p.Net) != 2 || p.Net[1] != "*.githubusercontent.com" || len(p.Env) != 1 || p.Env[0] != "GITHUB_TOKEN" || len(p.Exec) != 1 || p.Exec[0] != "git" {
+		t.Errorf("Permissions = %+v, want the declared hosts, variable and program", p)
+	}
+	if parsed.Prompt != "Summarize the open pull requests." {
+		t.Errorf("Prompt = %q", parsed.Prompt)
+	}
+}

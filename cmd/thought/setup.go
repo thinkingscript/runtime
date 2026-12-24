@@ -2,69 +2,215 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/charmbracelet/huh"
+	"github.com/openai/openai-go/v4"
+	openaioption "github.com/openai/openai-go/v4/option"
 	"github.com/spf13/cobra"
 	"github.com/thinkingscript/cli/internal/config"
+	"github.com/thinkingscript/cli/internal/login"
 	"github.com/thinkingscript/cli/internal/ui"
 )
 
 var (
-	setupAPIKeyFlag string
-	setupModelFlag  string
+	setupProviderFlag string
+	setupAPIKeyFlag   string
+	setupModelFlag    string
+	loginModelFlag    string
+	noBrowserFlag     bool
 )
 
 var setupCmd = &cobra.Command{
 	Use:          "setup",
-	Short:        "Configure thinkingscript with your API key and model",
+	Short:        "Choose a provider, sign in, and pick a default model",
 	RunE:         runSetup,
 	SilenceUsage: true,
 }
 
+var loginCmd = &cobra.Command{
+	Use:   "login [openrouter|openai|anthropic]",
+	Short: "Sign in to a model provider through your browser",
+	Long: `Sign in to a model provider and make it the default for your thoughts.
+
+With no argument, a page opens in your browser where you choose a provider
+and connect it. Name a provider to go straight to its sign-in.
+
+  openrouter  One browser sign-in, then models from OpenAI, Anthropic, Google
+              and others, routed through OpenRouter.
+  openai      Opens the API keys page; paste the key you create.
+  anthropic   Signs in through Anthropic's ant CLI when it is installed,
+              otherwise opens the API keys page.`,
+	Args:         cobra.MaximumNArgs(1),
+	ValidArgs:    providerOrder,
+	RunE:         runLogin,
+	SilenceUsage: true,
+}
+
+// providerInfo is what setup and login need to know about each provider.
+type providerInfo struct {
+	label          string
+	choice         string // how it reads in the terminal provider menu
+	blurb          string // how it reads on the sign-in page
+	keyPlaceholder string
+	keysPage       string // where the user creates an API key by hand
+	models         []huh.Option[string]
+}
+
+var providerOrder = []string{"openrouter", "openai", "anthropic"}
+
+var providers = map[string]providerInfo{
+	"openrouter": {
+		label:          "OpenRouter",
+		choice:         "OpenRouter — sign in with your browser; one account for every model",
+		blurb:          "Sign in and you're done. One account runs models from OpenAI, Anthropic, Google and more, with no key to copy.",
+		keyPlaceholder: "sk-or-...",
+		keysPage:       "https://openrouter.ai/keys",
+		models: []huh.Option[string]{
+			huh.NewOption("GPT-6.3 Astra (recommended)", "openai/gpt-6.3-astra"),
+			huh.NewOption("GPT-6.2 Sol (balanced)", "openai/gpt-6.2-sol"),
+			huh.NewOption("GPT-6.1 Terra (fast)", "openai/gpt-6.1-terra"),
+			huh.NewOption("GPT-6 Luna (cheapest)", "openai/gpt-6-luna"),
+			huh.NewOption("Claude Opus 5.5", "anthropic/claude-opus-5.5"),
+			huh.NewOption("Claude Sonnet 5.6", "anthropic/claude-sonnet-5.6"),
+		},
+	},
+	"openai": {
+		label:          "OpenAI",
+		choice:         "OpenAI — paste an API key",
+		blurb:          "Use the GPT models straight from OpenAI with an API key from your OpenAI account.",
+		keyPlaceholder: "sk-...",
+		keysPage:       "https://platform.openai.com/api-keys",
+		models: []huh.Option[string]{
+			huh.NewOption("GPT-6.3 Astra (recommended)", "gpt-6.3-astra"),
+			huh.NewOption("GPT-6.2 Sol (balanced)", "gpt-6.2-sol"),
+			huh.NewOption("GPT-6.1 Terra (fast)", "gpt-6.1-terra"),
+			huh.NewOption("GPT-6 Luna (cheapest)", "gpt-6-luna"),
+		},
+	},
+	"anthropic": {
+		label:          "Anthropic",
+		choice:         "Anthropic — sign in with the ant CLI, or paste an API key",
+		blurb:          "Use the Claude models straight from Anthropic.",
+		keyPlaceholder: "sk-ant-...",
+		keysPage:       "https://platform.claude.com/settings/keys",
+		models: []huh.Option[string]{
+			huh.NewOption("Claude Opus 5.5 (recommended)", "claude-opus-5-5"),
+			huh.NewOption("Claude Sonnet 5.6 (balanced)", "claude-sonnet-5-6"),
+			huh.NewOption("Claude Haiku 5.5 (fastest, cheapest)", "claude-haiku-5-5"),
+			huh.NewOption("Claude Opus 5.6 (newest Opus; needs 30-day data retention)", "claude-opus-5-6"),
+			huh.NewOption("Claude Fable 5.2 (most capable; needs 30-day data retention)", "claude-fable-5-2"),
+		},
+	},
+}
+
 func init() {
-	setupCmd.Flags().StringVar(&setupAPIKeyFlag, "api-key", "", "Anthropic API key")
-	setupCmd.Flags().StringVar(&setupModelFlag, "model", "", "Model to use (e.g. claude-opus-5)")
+	setupCmd.Flags().StringVar(&setupProviderFlag, "provider", "", "Provider to use: openrouter, openai or anthropic")
+	setupCmd.Flags().StringVar(&setupAPIKeyFlag, "api-key", "", "API key for the provider (skips the browser)")
+	setupCmd.Flags().StringVar(&setupModelFlag, "model", "", "Model to use (e.g. gpt-6.3-astra)")
+	loginCmd.Flags().StringVar(&loginModelFlag, "model", "", "Default model to use after signing in")
+	for _, c := range []*cobra.Command{setupCmd, loginCmd} {
+		c.Flags().BoolVar(&noBrowserFlag, "no-browser", false, "Choose a provider in the terminal instead of on a browser page")
+	}
+}
+
+// runLogin signs in and keeps whatever model was already configured, so it is
+// the one-command way to get going.
+func runLogin(cmd *cobra.Command, args []string) error {
+	name := ""
+	if len(args) == 1 {
+		name = args[0]
+	}
+	return connect(cmd.Context(), name, "", loginModelFlag, false)
 }
 
 func runSetup(cmd *cobra.Command, args []string) error {
+	name := setupProviderFlag
+	if name == "" && setupAPIKeyFlag != "" {
+		// A bare --api-key has always meant the default provider.
+		name = config.DefaultAgent
+	}
+	return connect(cmd.Context(), name, setupAPIKeyFlag, setupModelFlag, true)
+}
+
+// connect gets credentials for a provider, saves its agent file, and makes it
+// the default agent. Empty arguments are asked for or defaulted.
+func connect(ctx context.Context, name, apiKey, model string, askModel bool) error {
 	if err := config.EnsureHomeDir(); err != nil {
 		return fmt.Errorf("initializing home directory: %w", err)
 	}
 
-	existing := config.LoadAgent("anthropic")
-
-	apiKey := setupAPIKeyFlag
-	model := setupModelFlag
-
-	if apiKey == "" || model == "" {
-		// Interactive mode
-		var err error
-		if apiKey == "" {
-			apiKey, err = promptAPIKey(existing.APIKey)
-			if err != nil {
-				return err
-			}
+	// With nothing named, the user chooses on a page in their browser, which
+	// also connects the provider and picks the model.
+	signedIn := false
+	if name == "" && apiKey == "" && !noBrowserFlag {
+		choice, err := choosePage(ctx, model)
+		if err != nil {
+			return err
 		}
+		name = choice.Provider
+		if model == "" { // an explicit --model outranks the page's menu
+			model = choice.Model
+		}
+		if choice.UseCLI {
+			signedIn = antLogin(ctx)
+		} else {
+			apiKey, signedIn = choice.APIKey, true
+		}
+	}
+	if name == "" {
+		var err error
+		name, err = promptProvider(config.LoadConfig().Agent)
+		if err != nil {
+			return err
+		}
+	}
+	info, ok := providers[name]
+	if !ok {
+		return fmt.Errorf("unknown provider %q (use %s)", name, strings.Join(providerOrder, ", "))
+	}
+	builtin, _ := config.BuiltinAgent(name)
+	existing := config.LoadAgent(name)
+	apiBase := existing.APIBase
+	if apiBase == "" {
+		apiBase = builtin.APIBase
+	}
+
+	interactive := apiKey == "" || signedIn
+	if !signedIn && apiKey == "" {
+		var err error
+		apiKey, err = signIn(ctx, name, info, existing.APIKey)
+		if err != nil {
+			return err
+		}
+	}
+
+	if model == "" {
+		model = existing.Model
 		if model == "" {
-			model, err = promptModel(existing.Model)
+			model = config.DefaultModelFor(name)
+		}
+		if askModel && interactive && !signedIn {
+			var err error
+			model, err = promptModel(info, model)
 			if err != nil {
 				return err
 			}
 		}
 	}
 
-	// Validate the API key
-	valid := validateAPIKey(cmd.Context(), apiKey)
-	if !valid {
-		fmt.Fprintln(os.Stderr, "\n  API key validation failed.")
-		if setupAPIKeyFlag != "" {
-			// Non-interactive: just warn and save anyway
+	if !validateCredentials(ctx, name, apiKey, apiBase, model) {
+		fmt.Fprintln(os.Stderr, "\n  Could not confirm that these credentials can use "+model+".")
+		if !interactive {
 			fmt.Fprintln(os.Stderr, "  Saving anyway (network may be unavailable).")
 		} else {
 			saveAnyway, err := promptSaveAnyway()
@@ -72,7 +218,7 @@ func runSetup(cmd *cobra.Command, args []string) error {
 				return err
 			}
 			if !saveAnyway {
-				fmt.Fprintln(os.Stderr, "  Setup cancelled.")
+				fmt.Fprintln(os.Stderr, "  Cancelled; nothing was saved.")
 				return nil
 			}
 		}
@@ -80,31 +226,159 @@ func runSetup(cmd *cobra.Command, args []string) error {
 
 	agent := &config.AgentConfig{
 		Version:  1,
-		Provider: "anthropic",
+		Provider: builtin.Provider,
 		APIKey:   apiKey,
+		APIBase:  existing.APIBase,
 		Model:    model,
 	}
-	if err := config.SaveAgent("anthropic", agent); err != nil {
+	if err := config.SaveAgent(name, agent); err != nil {
 		return fmt.Errorf("saving config: %w", err)
 	}
 
-	configPath := filepath.Join(config.HomeDir(), "agents", "anthropic.json")
-	fmt.Fprintf(os.Stderr, "\n  Config saved to %s\n", configPath)
+	// The provider just connected becomes the default agent.
+	cfg := config.LoadConfig()
+	cfg.Agent = name
+	if err := config.SaveConfig(cfg); err != nil {
+		return fmt.Errorf("saving config: %w", err)
+	}
+
+	fmt.Fprintf(os.Stderr, "\n  Connected to %s, using %s.\n", info.label, model)
+	fmt.Fprintf(os.Stderr, "  Saved to %s\n", filepath.Join(config.HomeDir(), "agents", name+".json"))
 	fmt.Fprintf(os.Stderr, "  Try it out: think https://thinkingscript.com/hi.txt\n")
 	return nil
 }
 
-func promptAPIKey(existing string) (string, error) {
+// signIn gets credentials the best way each provider offers. An empty key with
+// a nil error means the provider's own tooling now holds the credentials.
+func signIn(ctx context.Context, name string, info providerInfo, existingKey string) (string, error) {
+	switch name {
+	case "openrouter":
+		// A real browser sign-in: no key to copy.
+		key, err := login.OpenRouter{
+			KeyLabel: "thinkingscript",
+			Open:     login.OpenBrowser,
+			Out:      os.Stderr,
+		}.Login(ctx)
+		if err == nil {
+			return key, nil
+		}
+		if errors.Is(err, context.Canceled) {
+			return "", err
+		}
+		fmt.Fprintf(os.Stderr, "  Browser sign-in didn't finish: %v\n  You can paste a key instead.\n\n", err)
+
+	case "anthropic":
+		if antLogin(ctx) {
+			return "", nil
+		}
+	}
+
+	// No sign-in flow for third-party tools here: open the page where the key
+	// is made and take it by paste.
+	fmt.Fprintf(os.Stderr, "\n  Opening %s so you can create an API key.\n  If it doesn't open, visit: %s\n\n", info.label, info.keysPage)
+	_ = login.OpenBrowser(info.keysPage)
+	return promptAPIKey(info, existingKey)
+}
+
+// antLogin runs Anthropic's own browser sign-in, which lives in its ant CLI.
+// The SDK reads the profile ant stores, so there is no key for us to keep.
+// It reports false when ant isn't installed or the sign-in didn't finish.
+func antLogin(ctx context.Context) bool {
+	ant, err := exec.LookPath("ant")
+	if err != nil {
+		return false
+	}
+	fmt.Fprintln(os.Stderr, "\n  Signing in with Anthropic's ant CLI...")
+	c := exec.CommandContext(ctx, ant, "auth", "login")
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stderr, os.Stderr
+	if err := c.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "  ant sign-in didn't finish. You can paste a key instead.")
+		return false
+	}
+	return true
+}
+
+// choosePage opens the browser page where the user picks a provider.
+func choosePage(ctx context.Context, model string) (*login.Choice, error) {
+	_, haveAnt := exec.LookPath("ant")
+	var list []login.Provider
+	for _, name := range providerOrder {
+		info := providers[name]
+		p := login.Provider{
+			Name:           name,
+			Label:          info.label,
+			Blurb:          info.blurb,
+			Flow:           "key",
+			KeysPage:       info.keysPage,
+			KeyPlaceholder: info.keyPlaceholder,
+			Selected:       config.DefaultModelFor(name),
+		}
+		if name == "openrouter" {
+			p.Flow = "openrouter"
+		}
+		if name == "anthropic" && haveAnt == nil {
+			p.CLISignIn = "Sign in with Anthropic"
+		}
+		// Pre-select the model this agent already uses, or one named with
+		// --model when this provider offers it.
+		if existing := config.LoadAgent(name).Model; existing != "" {
+			p.Selected = existing
+		}
+		listed := false
+		for _, o := range info.models {
+			p.Models = append(p.Models, login.Model{ID: o.Value, Label: o.Key})
+			listed = listed || o.Value == p.Selected
+			if o.Value == model {
+				p.Selected, listed = model, true
+			}
+		}
+		if !listed {
+			// Keep a hand-configured model selectable.
+			p.Models = append([]login.Model{{ID: p.Selected, Label: p.Selected + " (current)"}}, p.Models...)
+		}
+		list = append(list, p)
+	}
+	return login.Chooser{
+		Providers: list,
+		KeyLabel:  "thinkingscript",
+		Open:      login.OpenBrowser,
+		Out:       os.Stderr,
+	}.Choose(ctx)
+}
+
+func promptProvider(current string) (string, error) {
+	name := current
+	if _, ok := providers[name]; !ok {
+		name = config.DefaultAgent
+	}
+	options := make([]huh.Option[string], 0, len(providerOrder))
+	for _, p := range providerOrder {
+		options = append(options, huh.NewOption(providers[p].choice, p))
+	}
+	sel := huh.NewSelect[string]().
+		Title("Provider").
+		Description("Whose models should run your thoughts?").
+		Options(options...).
+		Value(&name)
+
+	form := huh.NewForm(huh.NewGroup(sel)).WithOutput(os.Stderr)
+	if err := form.Run(); err != nil {
+		return "", fmt.Errorf("prompt cancelled")
+	}
+	return name, nil
+}
+
+func promptAPIKey(info providerInfo, existing string) (string, error) {
 	var apiKey string
-	placeholder := "sk-ant-..."
-	description := "Enter your Anthropic API key"
+	placeholder := info.keyPlaceholder
+	description := "Paste your " + info.label + " API key"
 	if existing != "" {
 		if len(existing) > 11 {
 			placeholder = existing[:7] + strings.Repeat("*", len(existing)-11) + existing[len(existing)-4:]
 		} else {
 			placeholder = strings.Repeat("*", len(existing))
 		}
-		description = "Enter a new API key or press Enter to keep existing"
+		description = "Paste a new API key or press Enter to keep the existing one"
 	}
 
 	input := huh.NewInput().
@@ -129,25 +403,24 @@ func promptAPIKey(existing string) (string, error) {
 	return apiKey, nil
 }
 
-func promptModel(existing string) (string, error) {
-	defaultModel := config.DefaultModel
-	if existing != "" {
-		defaultModel = existing
+// promptModel offers the provider's models with current pre-selected.
+func promptModel(info providerInfo, current string) (string, error) {
+	model := current
+	options := info.models
+	known := false
+	for _, o := range options {
+		known = known || o.Value == current
+	}
+	if !known {
+		// Keep a hand-configured model selectable.
+		options = append([]huh.Option[string]{huh.NewOption(current+" (current)", current)}, options...)
 	}
 
-	var model string
 	sel := huh.NewSelect[string]().
 		Title("Model").
 		Description("Choose a default model").
-		Options(
-			huh.NewOption("Claude Opus 5 (recommended)", "claude-opus-5"),
-			huh.NewOption("Claude Sonnet 5", "claude-sonnet-5"),
-			huh.NewOption("Claude Haiku 4.5", "claude-haiku-4-5"),
-		).
+		Options(options...).
 		Value(&model)
-
-	// Pre-select the existing/default model
-	model = defaultModel
 
 	form := huh.NewForm(huh.NewGroup(sel)).WithOutput(os.Stderr)
 	if err := form.Run(); err != nil {
@@ -157,18 +430,47 @@ func promptModel(existing string) (string, error) {
 	return model, nil
 }
 
-func validateAPIKey(ctx context.Context, apiKey string) bool {
-	stop := ui.Spinner("Validating API key...")
+// validateCredentials makes one free request to confirm the credentials work
+// and, where the provider can say, that they reach the chosen model.
+func validateCredentials(ctx context.Context, name, apiKey, apiBase, model string) bool {
+	stop := ui.Spinner("Checking credentials...")
 	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 
-	client := anthropic.NewClient(option.WithAPIKey(apiKey))
-	_, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.ModelClaudeHaiku4_5,
-		MaxTokens: 1,
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock("hi")),
-		},
-	})
+	var err error
+	switch name {
+	case "openrouter":
+		// OpenRouter reports on the key itself; its model IDs contain a slash
+		// and don't fit the models lookup.
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(apiBase, "/")+"/key", nil)
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		var resp *http.Response
+		resp, err = http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			return resp.StatusCode == http.StatusOK
+		}
+	case "anthropic":
+		// With no key, the SDK uses the profile the ant CLI stored.
+		opts := []anthropicoption.RequestOption{}
+		if apiKey != "" {
+			opts = append(opts, anthropicoption.WithAPIKey(apiKey))
+		}
+		client := anthropic.NewClient(opts...)
+		_, err = client.Models.Get(ctx, model, anthropic.ModelGetParams{})
+	default:
+		opts := []openaioption.RequestOption{openaioption.WithAPIKey(apiKey)}
+		if apiBase != "" {
+			opts = append(opts, openaioption.WithBaseURL(apiBase))
+		}
+		client := openai.NewClient(opts...)
+		_, err = client.Models.Get(ctx, model)
+	}
 	return err == nil
 }
 
@@ -176,7 +478,7 @@ func promptSaveAnyway() (bool, error) {
 	var save bool
 	confirm := huh.NewConfirm().
 		Title("Save anyway?").
-		Description("The API key could not be validated. Save it anyway?").
+		Description("The credentials could not be checked. Save them anyway?").
 		Affirmative("Yes").
 		Negative("No").
 		Value(&save)

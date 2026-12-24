@@ -23,17 +23,37 @@ chmod +x hello.thought
 make build
 ```
 
-2. **Set up your API key**
+2. **Sign in**
 
 ```bash
-./bin/thought setup
+./bin/thought login
 ```
 
-Or set the environment variable:
+A page opens in your browser where you pick a provider and connect it. That provider becomes the default for your thoughts, on its default model; pass `--model` to pick another. On a machine without a browser, add `--no-browser` to choose in the terminal.
+
+| Provider | How it connects |
+|----------|---------------------------|
+| `openrouter` | Opens your browser to sign in to OpenRouter. No key to copy. One account covers models from OpenAI, Anthropic, Google and others, but your requests go through OpenRouter on the way. |
+| `openai` | Opens the OpenAI API keys page; paste the key you create. OpenAI has no browser sign-in for third-party tools. |
+| `anthropic` | Runs Anthropic's `ant auth login` browser sign-in when the `ant` CLI is installed; otherwise opens the API keys page for a paste. |
+
+`thought login openrouter` skips the page and goes straight to that provider's sign-in. `thought setup` is the same thing under its older name.
+
+Or skip sign-in and set an environment variable. OpenAI is the default agent:
 
 ```bash
+export THINKINGSCRIPT__OPENAI__API_KEY=sk-...
+
+# or OpenRouter
+export THINKINGSCRIPT__AGENT=openrouter
+export THINKINGSCRIPT__OPENROUTER__API_KEY=sk-or-...
+
+# or Anthropic
+export THINKINGSCRIPT__AGENT=anthropic
 export THINKINGSCRIPT__ANTHROPIC__API_KEY=sk-ant-...
 ```
+
+The providers' own `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` variables work too when nothing else supplies a key.
 
 3. **Run a script**
 
@@ -60,9 +80,8 @@ Scripts can include optional YAML frontmatter between `---` delimiters to config
 ```
 #!/usr/bin/env think
 ---
-agent: anthropic
-model: claude-haiku-4-5
-max_tokens: 8192
+model: gpt-6-luna
+effort: low
 ---
 
 List all Go files in the current directory and count them.
@@ -72,10 +91,58 @@ All frontmatter fields are optional:
 
 | Field | Description | Default |
 |-------|-------------|---------|
-| `agent` | Which agent definition to use | `anthropic` |
+| `agent` | Which agent definition to use (`openai`, `openrouter`, `anthropic`, or one of your own) | `openai`, or the provider of `model` when that is set |
 | `model` | Override the agent's default model | Agent's model |
-| `max_tokens` | Maximum tokens for LLM response | `16000` |
+| `max_tokens` | Maximum tokens for one LLM response, thinking included | `64000` |
 | `effort` | Thinking depth: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| `permissions` | What the thought needs: `net` hosts, `env` variable names, `exec` programs | none |
+
+### Declaring permissions
+
+A thought can say up front what it needs, so whoever runs it approves the list once instead of being interrupted mid-run:
+
+```
+#!/usr/bin/env think
+---
+permissions:
+  net: [api.github.com, "*.githubusercontent.com"]
+  env: [GITHUB_TOKEN]
+  exec: [git]
+---
+
+Summarize the pull requests waiting on me.
+```
+
+```
+  ◆ PERMISSIONS  this thought asks for:
+
+    connect to         api.github.com
+    connect to         *.githubusercontent.com
+    read the variable  GITHUB_TOKEN
+    run the program    git
+
+❯ 1 Allow all of these
+  2 Ask me one at a time
+  3 Don't run
+```
+
+Only what the policy hasn't already settled is shown, and a declaration never overrides an earlier "deny". Catch-alls (`*`, `*.com`) can't be declared.
+
+Frontmatter is for what the *program* needs, so it travels with the thought to any machine. Things that belong to whoever is running it stay out of it on purpose: file paths, spending limits and unattended mode live in your config, environment and policy files.
+
+## Models
+
+| Agent | Default model | Other current models |
+|-------|---------------|----------------------|
+| `openai` (default) | `gpt-6.3-astra` | `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (cheapest) |
+| `openrouter` | `openai/gpt-6.3-astra` | Any `vendor/model` ID OpenRouter lists, e.g. `openai/gpt-6-luna`, `anthropic/claude-sonnet-5.6` |
+| `anthropic` | `claude-opus-5-5` | `claude-sonnet-5-6`, `claude-haiku-5-5` (fastest, cheapest), `claude-opus-5-6`\*, `claude-fable-5-2`\* (most capable) |
+
+Any model ID the provider accepts works in `model`. A thought whose frontmatter names a `gpt-…`, `claude-…` or `vendor/model` ID runs on that provider (OpenAI, Anthropic, OpenRouter) without an `agent` line; `agent: anthropic` alone runs it on the default Claude model.
+
+The OpenAI agent uses the Responses API, so it also works with any server that speaks it. Point `api_base` (or `THINKINGSCRIPT__OPENAI__API_BASE`) at the server, for example a local one at `http://localhost:11434/v1`.
+
+\* Anthropic serves Claude Opus 5.6 and Claude Fable 5.2 only to organizations with 30-day data retention turned on, so neither is a default here. Opt in per thought with `model:` if your organization allows it.
 
 ## Configuration
 
@@ -88,12 +155,16 @@ ENV vars use `THINKINGSCRIPT__` prefix with `__` as separator:
 | ENV var | Description | Example |
 |---------|-------------|---------|
 | `THINKINGSCRIPT__AGENT` | Agent to use | `anthropic` |
-| `THINKINGSCRIPT__MODEL` | Model override | `claude-opus-5` |
-| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens | `8192` |
+| `THINKINGSCRIPT__MODEL` | Model override | `gpt-6.2-sol` |
+| `THINKINGSCRIPT__MAX_TOKENS` | Max tokens | `32000` |
 | `THINKINGSCRIPT__EFFORT` | Thinking depth (`low`–`max`) | `high` |
-| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | `sk-ant-...` |
 | `THINKINGSCRIPT__OPENAI__API_KEY` | OpenAI API key | `sk-...` |
 | `THINKINGSCRIPT__OPENAI__API_BASE` | OpenAI base URL | `http://localhost:11434/v1` |
+| `THINKINGSCRIPT__OPENROUTER__API_KEY` | OpenRouter API key | `sk-or-...` |
+| `THINKINGSCRIPT__ANTHROPIC__API_KEY` | Anthropic API key | `sk-ant-...` |
+| `THINKINGSCRIPT__BUDGET` | Most tokens one run may spend (`-1` for no limit) | `1000000` |
+| `THINKINGSCRIPT__UNATTENDED` | Never prompt; deny what isn't already allowed | `1` |
+| `THINKINGSCRIPT__RUNS` | Run transcripts kept per thought (`-1` to record none) | `20` |
 | `THINKINGSCRIPT__CACHE` | Cache mode (see below) | `off` |
 | `THINKINGSCRIPT_HOME` | Override home directory | `~/.mythinkingscript` |
 
@@ -110,13 +181,16 @@ See [Frontmatter](#frontmatter) above.
 ├── config.json           # Global settings
 ├── policy.json           # Global default policy
 ├── agents/
+│   ├── openai.json       # OpenAI agent definition
+│   ├── openrouter.json   # OpenRouter agent definition (written by thought login)
 │   └── anthropic.json    # Anthropic agent definition
 ├── bin/                  # Installed thought binaries
 ├── thoughts/
 │   └── <name>/
 │       ├── policy.json   # Per-thought policy
 │       ├── workspace/    # Per-thought working directory
-│       └── memories/     # Per-thought persistent memories
+│       ├── memories/     # Per-thought persistent memories
+│       └── runs/         # Transcript of each recent run (JSON lines)
 └── cache/<fingerprint>/  # Per-script cache (content-addressed)
     └── fingerprint
 ```
@@ -126,20 +200,33 @@ See [Frontmatter](#frontmatter) above.
 ```json
 {
   "version": 1,
-  "agent": "anthropic",
-  "max_tokens": 4096,
-  "max_iterations": 50
+  "agent": "openai",
+  "max_tokens": 64000,
+  "max_iterations": 50,
+  "effort": "medium",
+  "budget": 1000000
 }
 ```
 
-**`agents/anthropic.json`** — Agent definition:
+**`agents/openai.json`** — Agent definition. `api_base` is optional:
+
+```json
+{
+  "version": 1,
+  "provider": "openai",
+  "api_key": "sk-...",
+  "model": "gpt-6.3-astra"
+}
+```
+
+**`agents/anthropic.json`**:
 
 ```json
 {
   "version": 1,
   "provider": "anthropic",
   "api_key": "sk-ant-...",
-  "model": "claude-opus-5"
+  "model": "claude-opus-5-5"
 }
 ```
 
@@ -161,14 +248,87 @@ The `run_script` tool executes JavaScript in a sandboxed [goja](https://github.c
 | Global | Description |
 |--------|-------------|
 | `fs.readFile`, `fs.writeFile`, `fs.readDir`, etc. | Filesystem access |
-| `net.fetch(url, options?)` | HTTP requests |
+| `fs.readBytes(path)`, `fs.writeBytes(path, bytes)` | Binary files, as `Uint8Array` |
+| `net.fetch(url, options?)` | HTTP requests (`{binary: true}` for a `Uint8Array` body) |
+| `exec.run(program, args?, options?)` | Run an installed program — see below |
+| `agent.ask(prompt, {files}?)` | One question to the model, answer returned as a string |
+| `agent.resume(context)` | Hand control to the agent |
+| `input.prompt(question, options?)` | Ask the user a question |
 | `env.get(name)` | Read environment variables |
 | `sys.platform()`, `sys.arch()`, `sys.cpus()`, etc. | System info |
 | `console.log`, `console.error` | Debug output (to stderr) |
-| `process.cwd()`, `process.args`, `process.exit(code)` | Process info |
+| `process.cwd()`, `process.args`, `process.stdin`, `process.exit(code)` | Process info; `process.stdin` is everything piped into the run |
 | `require(path)` | CommonJS module loading |
 
 All JS is synchronous — no async/await/Promises.
+
+That list is the whole standard library, and it is the perimeter: everything a thought does to the outside world goes through one of those calls, and each one that matters is gated by the policy. There is no plugin system. To extend a thought, `require()` a JavaScript module (downloaded with `net.fetch` if need be) or run a program with `exec.run`; either way the same gates apply.
+
+### Running programs
+
+```js
+var r = exec.run("git", ["log", "--oneline", "-5"]);
+if (r.code !== 0) throw new Error(r.stderr);
+```
+
+- **No shell.** `args` is a list and nothing in it is interpreted: no pipes, globs, redirects or `$VARIABLES`.
+- **Approved per program.** The first use of each program prompts (`◆ EXEC git`). Approval covers that program with any arguments, so approving an interpreter or a downloader (`sh`, `python`, `curl`) is approving anything it can do, including things the path and network policies would otherwise stop.
+- **By name or absolute path.** Approving `git` covers the `git` on your `PATH`, not some other file called git.
+- **Bounded.** 60-second timeout by default (`{timeout: ms}`), output capped at 10 MB per stream, `{stdin, cwd}` supported.
+- **No model credentials.** Programs inherit your environment minus API keys and `THINKINGSCRIPT_*` settings.
+
+### Asking the model
+
+`agent.ask` sends one question to the same model the thought runs on and returns the answer, without handing over control. It is how a script looks at an image or PDF, and how `memory.js` makes a single judgment call while staying in charge:
+
+```js
+var kind = agent.ask("Is this a receipt, an invoice or neither? One word.", {files: ["scan.pdf"]});
+```
+
+Files can be images (PNG, JPEG, GIF, WebP), PDFs or text. For any other binary format, read it with `fs.readBytes` and work on the bytes yourself.
+
+## Limits
+
+- **Budget.** One run may spend at most `budget` tokens (default 1,000,000) across every model call it makes. Set it in `config.json` or with `THINKINGSCRIPT__BUDGET`; `-1` removes the limit. A run that hits it stops with an error.
+- **Unattended.** `think --unattended script.md` (or `THINKINGSCRIPT__UNATTENDED=1`) never prompts. Anything the policy doesn't already allow is denied, including a thought's declared permissions and `input.prompt`. Use it for cron and CI: approve what the thought needs once, interactively or with `thought policy add`, then run it unattended.
+
+## Transcripts
+
+Every run is recorded as a transcript in the thought's `runs/` folder: one JSON object per line, in the order things happened. It holds the input (arguments, stdin), the `memory.js` code that ran, every call it or the agent's scripts made to `fs`, `net`, `env`, `exec`, `agent`, `input` and `sys` with arguments, result and timing, the agent's notes, its tool calls and their results, what went to stdout, and how the run ended (`by` says whether `memory.js` handled it alone or the agent stepped in, with the tokens spent).
+
+```bash
+thought log weather            # latest run
+thought log weather 2          # the run before it
+thought log weather --list     # files, newest first
+
+# what the last run printed
+thought log weather | jq -r 'select(.event=="stdout").text'
+```
+
+A transcript is plain text on stdout, so any program can judge a run, including another thought. To have a thought corrected, hand the verdict back with `--resume`: it skips `memory.js` and gives the run to the thought's own agent with your note, and the agent fixes the output and then `memory.js`.
+
+```bash
+think --resume "temperatures should be in Celsius" weather.md Berlin
+think --resume "$(thought log weather | think critique.md)" weather.md Berlin
+```
+
+### Thoughts that run thoughts
+
+There is no test command, because a thought can do the job. `think` and `thought` are programs like any other, so a thought that is allowed to run them can drive other thoughts: run one, compare what it printed, read its transcript, and send it back with `--resume`. [`examples/test.md`](examples/test.md) is a test runner written that way:
+
+```bash
+think examples/test.md weather.md weather.cases/
+```
+
+Other programs never see your model credentials or thinkingscript settings. `think` and `thought` are the exception, and only the copies installed next to the running binary (a different program named `think` on `PATH` gets nothing). A nested run stays inside the run that started it:
+
+- It can spend only what is left of the outer run's budget, and what it spends counts against it.
+- It never prompts if the outer run is unattended.
+- It is held to its own thought's policy, not the outer thought's.
+- Thoughts nest at most 3 deep.
+- `thought policy add` and `rm` refuse to run from inside a thought, so a thought can't grant itself access.
+
+Values read with `env.get` are replaced by `[redacted env NAME]`. Long values are clipped (stdin, stdout and code at 256 KB; call arguments, results and the agent's notes at 8 KB) and binary data is recorded as its size. Each thought keeps its 20 latest runs; set `runs` in `config.json` or `THINKINGSCRIPT__RUNS` to change that. Transcripts contain whatever the run read and printed, so treat the folder like the data itself.
 
 ## Policy System
 
@@ -216,6 +376,12 @@ Policies are JSON files that control what a thought can access:
       "default": "deny",
       "entries": []
     }
+  },
+  "exec": {
+    "default": "prompt",
+    "entries": [
+      {"command": "git", "approval": "allow"}
+    ]
   }
 }
 ```
@@ -241,6 +407,7 @@ thought policy ls weather
 thought policy add path weather /Users/brad/data --mode rwd
 thought policy add env weather HOME
 thought policy add host weather "*.github.com"
+thought policy add exec weather git
 
 # Remove entries
 thought policy rm path weather /Users/brad/data

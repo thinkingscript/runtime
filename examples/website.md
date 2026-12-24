@@ -1,6 +1,6 @@
 #!/usr/bin/env think
 ---
-model: claude-haiku-4-5
+model: gpt-6-luna
 ---
 
 Create a new website with the path given in the first argument. If no argument is given, ask.

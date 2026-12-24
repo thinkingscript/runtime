@@ -24,10 +24,11 @@ const (
 type Source string
 
 const (
-	SourceDefault Source = "default" // auto-generated at first run
-	SourcePrompt  Source = "prompt"  // user answered a prompt
-	SourceConfig  Source = "config"  // manually edited
-	SourceCLI     Source = "cli"     // added via thought policy command
+	SourceDefault  Source = "default"  // auto-generated at first run
+	SourcePrompt   Source = "prompt"   // user answered a prompt
+	SourceConfig   Source = "config"   // manually edited
+	SourceCLI      Source = "cli"      // added via thought policy command
+	SourceDeclared Source = "declared" // the thought declared it and the user approved the list
 )
 
 // Policy represents the complete policy file.
@@ -36,6 +37,42 @@ type Policy struct {
 	Paths   PathPolicy `json:"paths"`
 	Env     EnvPolicy  `json:"env"`
 	Net     NetPolicy  `json:"net"`
+	Exec    ExecPolicy `json:"exec"`
+}
+
+// ExecPolicy controls which programs a thought may run.
+type ExecPolicy struct {
+	Default Approval    `json:"default"`
+	Entries []ExecEntry `json:"entries"`
+}
+
+// ExecEntry is one program: a bare name found on PATH ("git") or an
+// absolute path. Approval covers the program with any arguments.
+type ExecEntry struct {
+	Command  string    `json:"command"`
+	Approval Approval  `json:"approval"`
+	Source   Source    `json:"source,omitempty"`
+	Created  time.Time `json:"created,omitempty"`
+}
+
+// MatchExec returns the entry for a command, if any. Matching is exact.
+func (p *ExecPolicy) MatchExec(command string) *ExecEntry {
+	for i := range p.Entries {
+		if p.Entries[i].Command == command {
+			return &p.Entries[i]
+		}
+	}
+	return nil
+}
+
+// AddExecEntry adds a program permission entry.
+func (p *Policy) AddExecEntry(command string, approval Approval, source Source) {
+	p.Exec.Entries = append(p.Exec.Entries, ExecEntry{
+		Command:  command,
+		Approval: approval,
+		Source:   source,
+		Created:  time.Now(),
+	})
 }
 
 // PathPolicy controls filesystem access.
@@ -139,6 +176,10 @@ func NewPolicy() *Policy {
 				Entries: []ListenEntry{},
 			},
 		},
+		Exec: ExecPolicy{
+			Default: ApprovalPrompt,
+			Entries: []ExecEntry{},
+		},
 	}
 }
 
@@ -166,6 +207,9 @@ func LoadPolicy(path string) (*Policy, error) {
 	}
 	if policy.Net.Hosts.Entries == nil {
 		policy.Net.Hosts.Entries = []HostEntry{}
+	}
+	if policy.Exec.Entries == nil {
+		policy.Exec.Entries = []ExecEntry{}
 	}
 	if policy.Net.Listen.Entries == nil {
 		policy.Net.Listen.Entries = []ListenEntry{}

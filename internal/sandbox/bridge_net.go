@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -99,6 +100,7 @@ func (s *Sandbox) registerNet(vm *goja.Runtime) {
 
 		// Parse options (method, headers, body)
 		method := "GET"
+		binary := false
 		var body io.Reader
 		var headers map[string]string
 
@@ -109,7 +111,14 @@ func (s *Sandbox) registerNet(vm *goja.Runtime) {
 				method = strings.ToUpper(m.String())
 			}
 			if b := opts.Get("body"); b != nil && !goja.IsUndefined(b) {
-				body = strings.NewReader(b.String())
+				if raw, ok := bytesFrom(b); ok {
+					body = bytes.NewReader(raw)
+				} else {
+					body = strings.NewReader(b.String())
+				}
+			}
+			if b := opts.Get("binary"); b != nil && !goja.IsUndefined(b) {
+				binary = b.ToBoolean()
 			}
 			if h := opts.Get("headers"); h != nil && !goja.IsUndefined(h) {
 				headers = make(map[string]string)
@@ -148,11 +157,15 @@ func (s *Sandbox) registerNet(vm *goja.Runtime) {
 			respHeaders[strings.ToLower(k)] = resp.Header.Get(k)
 		}
 
-		return vm.ToValue(map[string]any{
-			"status":  resp.StatusCode,
-			"headers": respHeaders,
-			"body":    string(respBody),
-		})
+		result := vm.NewObject()
+		result.Set("status", resp.StatusCode)
+		result.Set("headers", respHeaders)
+		if binary {
+			result.Set("body", s.toBytes(vm, respBody))
+		} else {
+			result.Set("body", string(respBody))
+		}
+		return result
 	})
 
 	vm.Set("net", netObj)

@@ -26,3 +26,6 @@ memories/
 *.html
 *-cache.json
 *_cache.json
+
+# The sign-in page is embedded in the binary
+!internal/login/chooser.html

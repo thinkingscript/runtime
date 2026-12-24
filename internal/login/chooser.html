@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect a model provider · ThinkingScript</title>
+<style>
+  :root {
+    --bg: #050505; --fg: #f5f5f5; --muted: #8f8f8f; --dim: #5c5c5c;
+    --fuchsia: #e879f9; --blue: #38bdf8; --green: #4ade80; --red: #fb7185;
+    --line: rgba(255, 255, 255, 0.1); --card: rgba(255, 255, 255, 0.03);
+    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background-image: radial-gradient(circle, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  main { max-width: 26rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
+  header { text-align: center; margin-bottom: 2.25rem; }
+  .logo { font-size: 2.75rem; line-height: 1; }
+  h1 {
+    margin: 0.75rem 0 0.5rem; font-size: 2rem; line-height: 1.1; font-weight: 900; letter-spacing: -0.04em;
+    background: linear-gradient(135deg, var(--fuchsia), var(--blue)); -webkit-background-clip: text;
+    background-clip: text; -webkit-text-fill-color: transparent; text-wrap: balance;
+  }
+  header p { margin: 0; color: var(--muted); text-wrap: balance; }
+  .notice {
+    margin: 0 0 1.25rem; padding: 0.75rem 1rem; border-radius: 0.6rem;
+    border: 1px solid rgba(251, 113, 133, 0.4); background: rgba(251, 113, 133, 0.08); color: #fecdd3;
+  }
+  .card {
+    border: 1px solid var(--line); border-radius: 0.9rem; background: var(--card);
+    padding: 1.25rem; margin-bottom: 1rem;
+  }
+  .card:focus-within { border-color: rgba(232, 121, 249, 0.45); }
+  .card h2 { margin: 0; font-size: 1.15rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .card > p { margin: 0.35rem 0 1rem; color: var(--muted); font-size: 0.95rem; }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.3rem; }
+  input[type=password] {
+    width: 100%; font: inherit; color: var(--fg); background: #0c0c0c;
+    border: 1px solid var(--line); border-radius: 0.55rem; padding: 0.6rem 0.7rem; min-height: 2.75rem;
+  }
+  input[type=password] { font-family: var(--mono); font-size: 0.9rem; }
+  input:focus, button:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .field { margin-bottom: 0.85rem; }
+  button {
+    width: 100%; min-height: 2.9rem; font: inherit; font-weight: 700; cursor: pointer;
+    border-radius: 0.6rem; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: var(--fg);
+  }
+  button:hover { background: rgba(255, 255, 255, 0.12); }
+  button.primary { border: 0; color: #0a0310; background: linear-gradient(135deg, var(--fuchsia), var(--blue)); }
+  button.primary:hover { filter: brightness(1.08); }
+  button.choice { min-height: 3.6rem; font-size: 1.1rem; margin-bottom: 0.75rem; }
+  .hint { text-align: center; color: var(--muted); font-size: 0.9rem; margin: 1rem 0 0; }
+  a { color: var(--blue); }
+  .or { text-align: center; color: var(--dim); font-size: 0.8rem; margin: 0.9rem 0; }
+  .done { text-align: center; padding: 2.25rem 1.25rem; }
+  .done .check { font-size: 2.25rem; color: var(--green); line-height: 1; }
+  .done h2 { justify-content: center; margin-top: 0.75rem; font-size: 1.35rem; }
+  .done p { margin-bottom: 0; }
+  code { font-family: var(--mono); font-size: 0.9em; color: var(--fg); }
+  @media (max-width: 30rem) { main { padding-top: 2.25rem; } h1 { font-size: 1.6rem; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">🤯</div>
+    {{if .Done}}
+      <h1>ThinkingScript</h1>
+    {{else if .Step}}
+      <h1>Connect {{.Step.Label}}</h1>
+    {{else}}
+      <h1>Who runs your thoughts?</h1>
+    {{end}}
+  </header>
+
+  {{if .Done}}
+    <section class="card done">
+      <div class="check" aria-hidden="true">✓</div>
+      {{if .CLI}}
+        <h2>Continue with {{.Done.Label}}</h2>
+        <p>{{.Done.Label}}'s own sign-in is opening now. Finish there, then head back to your terminal.</p>
+      {{else}}
+        <h2>{{.Done.Label}} is connected</h2>
+        <p>ThinkingScript is checking the key in your terminal. You can close this tab.</p>
+      {{end}}
+    </section>
+  {{else if .Step}}
+    {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+    {{with .Step}}
+    {{if .CLISignIn}}
+    <form method="post" action="/cli">
+      <input type="hidden" name="t" value="{{$.Token}}">
+      <input type="hidden" name="provider" value="{{.Name}}">
+      <button class="primary" type="submit">{{.CLISignIn}}</button>
+    </form>
+    <div class="or">or paste an API key</div>
+    {{end}}
+    <form method="post" action="/key">
+      <input type="hidden" name="t" value="{{$.Token}}">
+      <input type="hidden" name="provider" value="{{.Name}}">
+      <div class="field">
+        <label for="key">{{.Label}} API key</label>
+        <input id="key" type="password" name="key" placeholder="{{.KeyPlaceholder}}" autocomplete="off" spellcheck="false" required{{if not .CLISignIn}} autofocus{{end}}>
+      </div>
+      <button{{if not .CLISignIn}} class="primary"{{end}} type="submit">Connect</button>
+    </form>
+    <p class="hint">No key yet? <a href="{{.KeysPage}}" target="_blank" rel="noopener noreferrer">Create one at {{.Label}}</a>.</p>
+    <p class="hint"><a href="/?t={{$.Token}}">Choose another provider</a></p>
+    {{end}}
+  {{else}}
+    {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+
+    {{range .Providers}}
+    <form method="{{if eq .Flow "openrouter"}}post{{else}}get{{end}}" action="{{if eq .Flow "openrouter"}}/openrouter{{else}}/{{end}}">
+      <input type="hidden" name="t" value="{{$.Token}}">
+      <input type="hidden" name="{{if eq .Flow "openrouter"}}provider{{else}}p{{end}}" value="{{.Name}}">
+      <button class="choice" type="submit">{{.Label}}</button>
+    </form>
+    {{end}}
+  {{end}}
+</main>
+</body>
+</html>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ var policyListCmd = &cobra.Command{
 var policyAddCmd = &cobra.Command{
 	Use:   "add <type> <name> <value>",
 	Short: "Add a policy entry",
-	Long: `Add a policy entry for an installed thought. Type must be 'path', 'env', or 'host'.
+	Long: `Add a policy entry for an installed thought. Type must be 'path', 'env', 'host', or 'exec'.
 
 Examples:
   thought policy add path myapp /Users/brad/data --mode rwd
@@ -43,10 +44,10 @@ Examples:
 }
 
 var policyRemoveCmd = &cobra.Command{
-	Use:   "rm <type> <name> <value>",
+	Use:     "rm <type> <name> <value>",
 	Aliases: []string{"remove"},
-	Short: "Remove a policy entry",
-	Long: `Remove a policy entry from an installed thought. Type must be 'path', 'env', or 'host'.
+	Short:   "Remove a policy entry",
+	Long: `Remove a policy entry from an installed thought. Type must be 'path', 'env', 'host', or 'exec'.
 
 Examples:
   thought policy rm path myapp /Users/brad/data
@@ -93,7 +94,14 @@ func runPolicyList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// errNested stops a thought from granting itself (or another thought) more
+// access by running `thought policy` through exec.run.
+var errNested = errors.New("a thought can't change policies; run this yourself in a terminal")
+
 func runPolicyAdd(cmd *cobra.Command, args []string) error {
+	if os.Getenv("THINKINGSCRIPT__DEPTH") != "" {
+		return errNested
+	}
 	entryType := args[0]
 	thoughtName := args[1]
 	value := args[2]
@@ -121,8 +129,11 @@ func runPolicyAdd(cmd *cobra.Command, args []string) error {
 	case "host":
 		policy.AddHostEntry(value, approvalVal, approval.SourceCLI)
 		fmt.Fprintf(os.Stderr, "Added host entry: %s (approval=%s)\n", value, policyApprovalFlag)
+	case "exec":
+		policy.AddExecEntry(value, approvalVal, approval.SourceCLI)
+		fmt.Fprintf(os.Stderr, "Added exec entry: %s (approval=%s)\n", value, policyApprovalFlag)
 	default:
-		return fmt.Errorf("invalid type: %s (must be path, env, or host)", entryType)
+		return fmt.Errorf("invalid type: %s (must be path, env, host, or exec)", entryType)
 	}
 
 	if err := policy.Save(policyPath); err != nil {
@@ -133,6 +144,9 @@ func runPolicyAdd(cmd *cobra.Command, args []string) error {
 }
 
 func runPolicyRemove(cmd *cobra.Command, args []string) error {
+	if os.Getenv("THINKINGSCRIPT__DEPTH") != "" {
+		return errNested
+	}
 	entryType := args[0]
 	thoughtName := args[1]
 	value := args[2]
@@ -180,8 +194,19 @@ func runPolicyRemove(cmd *cobra.Command, args []string) error {
 		}
 		policy.Net.Hosts.Entries = newEntries
 
+	case "exec":
+		newEntries := make([]approval.ExecEntry, 0, len(policy.Exec.Entries))
+		for _, e := range policy.Exec.Entries {
+			if e.Command != value {
+				newEntries = append(newEntries, e)
+			} else {
+				removed = true
+			}
+		}
+		policy.Exec.Entries = newEntries
+
 	default:
-		return fmt.Errorf("invalid type: %s (must be path, env, or host)", entryType)
+		return fmt.Errorf("invalid type: %s (must be path, env, host, or exec)", entryType)
 	}
 
 	if !removed {

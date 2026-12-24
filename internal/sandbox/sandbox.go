@@ -10,34 +10,60 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thinkingscript/cli/internal/approval"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/require"
+	"github.com/thinkingscript/cli/internal/approval"
+	"github.com/thinkingscript/cli/internal/trace"
 )
 
 // Resource limits
 const (
-	DefaultTimeout   = 30 * time.Second // Max execution time
-	MaxWriteSize     = 10 << 20         // 10 MB max write per file
-	MaxReadSize      = 50 << 20         // 50 MB max read per file
-	MaxCopySize      = 50 << 20         // 50 MB max copy per file
-	MaxAppendSize    = 10 << 20         // 10 MB max append per call
-	MaxNetRespSize   = 50 << 20         // 50 MB max network response
+	DefaultTimeout     = 30 * time.Second // Max execution time
+	MaxWriteSize       = 10 << 20         // 10 MB max write per file
+	MaxReadSize        = 50 << 20         // 50 MB max read per file
+	MaxCopySize        = 50 << 20         // 50 MB max copy per file
+	MaxAppendSize      = 10 << 20         // 10 MB max append per call
+	MaxNetRespSize     = 50 << 20         // 50 MB max network response
+	MaxExecOutput      = 10 << 20         // 10 MB max captured per output stream of a program
+	MaxAskFileSize     = 20 << 20         // 20 MB max per file shown to the model
+	DefaultExecTimeout = 60 * time.Second
 )
 
 // Config holds everything needed to create a sandbox.
 type Config struct {
-	AllowedPaths  []string      // Resolved absolute paths the sandbox may read freely (CWD, workspace)
-	WritablePaths []string      // Resolved absolute paths the sandbox may write freely (workspace, memories)
-	WorkDir       string        // CWD for relative path resolution
-	Stderr        io.Writer     // Where console.log goes
-	Args          []string      // Script arguments
-	Timeout       time.Duration // Max execution time (default 30s)
-	ApprovePath   func(op, path string) (bool, error) // Called for paths outside AllowedPaths/WritablePaths; nil = deny all
-	ApproveEnv    func(name string) (bool, error) // Called before reading env vars; nil = allow all
-	ApproveNet    func(host string) (bool, error) // Called before network access; nil = deny all
+	AllowedPaths  []string                                            // Resolved absolute paths the sandbox may read freely (CWD, workspace)
+	WritablePaths []string                                            // Resolved absolute paths the sandbox may write freely (workspace, memories)
+	WorkDir       string                                              // CWD for relative path resolution
+	Stderr        io.Writer                                           // Where console.log goes
+	Args          []string                                            // Script arguments
+	Stdin         string                                              // What was piped into the run; "" if nothing
+	Timeout       time.Duration                                       // Max execution time (default 30s)
+	ApprovePath   func(op, path string) (bool, error)                 // Called for paths outside AllowedPaths/WritablePaths; nil = deny all
+	ApproveEnv    func(name string) (bool, error)                     // Called before reading env vars; nil = allow all
+	ApproveNet    func(host string) (bool, error)                     // Called before network access; nil = deny all
 	PromptInput   func(question, defaultValue string) (string, error) // Called by input.prompt; nil = no input available
-	OnWrite       func(path, content string)      // Called after successful file writes; nil = no-op
+	OnWrite       func(path, content string)                          // Called after successful file writes; nil = no-op
+	// ApproveExec is called before running a program. command is the policy
+	// key (bare name or absolute path), resolved is where it lives. nil = deny all.
+	ApproveExec func(command, resolved string) (bool, error)
+	// Ask sends a one-off question to the model, with optional files to look
+	// at, and returns its answer. nil = agent.ask is unavailable.
+	Ask func(ctx context.Context, prompt string, files []File) (string, error)
+	// Nested is called when the script runs think or thought themselves. It
+	// returns the settings that run inherits (the rest of the environment is
+	// scrubbed as for any program) and a function to call once it has exited.
+	// nil = they are run like any other program.
+	Nested func() (env []string, done func(), err error)
+	// Trace, when set, receives every call the script makes to the outside
+	// world and everything it logs.
+	Trace *trace.Recorder
+}
+
+// File is a file handed to the model with agent.ask.
+type File struct {
+	Name      string
+	MediaType string
+	Data      []byte
 }
 
 // Sandbox executes JavaScript code with restricted filesystem access.
@@ -115,6 +141,8 @@ func (s *Sandbox) Run(ctx context.Context, code string) (result string, err erro
 	s.registerSys(vm)
 	s.registerAgent(vm)
 	s.registerInput(vm)
+	s.registerExec(vm)
+	s.traceCalls(vm)
 
 	// Enable require() with sandbox-aware source loading
 	registry := require.NewRegistry(

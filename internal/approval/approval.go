@@ -34,7 +34,15 @@ type Approver struct {
 	globalPolicy     *Policy // read-only
 	isTTY            bool
 	ttyInput         *os.File
+	unattended       bool
 }
+
+// SetUnattended turns every would-be prompt into a denial. Only what the
+// policy files already allow can happen.
+func (a *Approver) SetUnattended(unattended bool) { a.unattended = unattended }
+
+// canPrompt reports whether a person can be asked right now.
+func (a *Approver) canPrompt() bool { return a.isTTY && !a.unattended }
 
 // NewApprover creates an Approver that checks policies and prompts for approval.
 func NewApprover(thoughtDir, globalPolicyPath string) *Approver {
@@ -107,7 +115,7 @@ func (a *Approver) ApproveNet(host string) (bool, error) {
 		return false, nil
 	}
 
-	if !a.isTTY {
+	if !a.canPrompt() {
 		return false, nil
 	}
 
@@ -191,7 +199,7 @@ func (a *Approver) ApprovePath(op, path string) (bool, error) {
 		return false, nil
 	}
 
-	if !a.isTTY {
+	if !a.canPrompt() {
 		return false, nil
 	}
 
@@ -249,7 +257,7 @@ func (a *Approver) ApproveEnvRead(varName string) (bool, error) {
 		return false, nil
 	}
 
-	if !a.isTTY {
+	if !a.canPrompt() {
 		return false, nil
 	}
 
@@ -475,6 +483,9 @@ func truncate(s string, max int) string {
 // PromptInput asks the user a free-form question and returns their answer.
 // Returns ErrInterrupted if stdin closes or the TTY is unavailable.
 func (a *Approver) PromptInput(question, defaultValue string) (string, error) {
+	if a.unattended {
+		return "", errors.New("running unattended, so nobody can be asked")
+	}
 	if !a.isTTY {
 		return "", errors.New("no TTY available for input")
 	}
