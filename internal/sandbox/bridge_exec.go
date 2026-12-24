@@ -57,7 +57,8 @@ func isRuntime(resolved string) bool {
 	if err != nil || selfDir() == "" {
 		return false
 	}
-	return real == filepath.Join(selfDir(), "think") || real == filepath.Join(selfDir(), "thought")
+	name := strings.TrimSuffix(filepath.Base(real), ".exe")
+	return filepath.Dir(real) == selfDir() && (name == "think" || name == "thought")
 }
 
 // capped keeps the first max bytes written to it and notes if more arrived.
