@@ -40,6 +40,7 @@ type Provider struct {
 	// CLISignIn offers a button that hands off to the provider's own sign-in
 	// tool, run by the caller. The label names it.
 	CLISignIn string
+	CLINote   string // one line under that button
 	Models    []Model
 	Selected  string // model pre-selected in the menu
 }

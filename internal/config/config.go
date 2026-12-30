@@ -198,7 +198,16 @@ var builtinAgents = map[string]AgentConfig{
 	"openai":     {Provider: "openai", Model: DefaultOpenAIModel},
 	"anthropic":  {Provider: "anthropic", Model: DefaultModel},
 	"openrouter": {Provider: "openai", APIBase: OpenRouterAPIBase, Model: DefaultOpenRouterModel},
+	// A ChatGPT plan, through OpenAI's Sign in with ChatGPT. It speaks the
+	// same Responses API but is paid for by the plan, not an API key.
+	ChatGPTAgent: {Provider: "openai", Model: DefaultOpenAIModel},
 }
+
+// ChatGPTAgent is the agent that runs on the user's ChatGPT plan.
+const ChatGPTAgent = "chatgpt"
+
+// ChatGPTDir is where the ChatGPT sign-in keeps its credentials.
+func ChatGPTDir() string { return filepath.Join(HomeDir(), "chatgpt") }
 
 // BuiltinAgent returns the built-in definition of an agent, if it has one.
 func BuiltinAgent(name string) (AgentConfig, bool) {
@@ -265,7 +274,8 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 	} else if scriptCfg != nil && scriptCfg.Model != "" {
 		// A thought that names a model but no agent runs on that model's
 		// provider, whatever the default agent is.
-		if a := agentForModel(scriptCfg.Model); a != "" {
+		// (Someone on a ChatGPT plan keeps using it for the GPT models.)
+		if a := agentForModel(scriptCfg.Model); a != "" && !(a == "openai" && agentName == ChatGPTAgent) {
 			agentName = a
 		}
 	}
@@ -361,6 +371,10 @@ func Resolve(scriptCfg *ScriptConfig) *ResolvedConfig {
 		if v := getEnv("OPENROUTER__API_KEY"); v != "" {
 			resolved.APIKey = v
 		}
+	} else if agentName == ChatGPTAgent {
+		// Signed in with ChatGPT: there is no key, and an API key in the
+		// environment must not replace the plan.
+		resolved.APIKey, resolved.APIBase = "", ""
 	} else if resolved.Provider == "openai" {
 		if v := getEnv("OPENAI__API_KEY"); v != "" {
 			resolved.APIKey = v

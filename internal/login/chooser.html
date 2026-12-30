@@ -108,6 +108,7 @@
       <input type="hidden" name="provider" value="{{.Name}}">
       <button class="primary" type="submit">{{.CLISignIn}}</button>
     </form>
+    {{if .CLINote}}<p class="hint">{{.CLINote}}</p>{{end}}
     <div class="or">or paste an API key</div>
     {{end}}
     <ol class="steps">

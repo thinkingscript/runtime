@@ -35,7 +35,7 @@ cmd/thought/build.go     → `thought build` subcommand
 internal/agent/          → Core agent loop (provider-agnostic)
 internal/boot/           → memory.js execution logic
 internal/provider/       → Provider interface + OpenAI (Responses API, the default) and Anthropic adapters
-internal/login/          → Browser sign-in (OpenRouter OAuth PKCE); used by `thought login` and `thought setup`
+internal/login/          → Browser sign-in (OpenRouter OAuth PKCE, Sign in with ChatGPT); used by `thought login` and `thought setup`
 internal/config/         → Home dir, config.json, agents, fingerprinting
 internal/script/         → Script parser (shebang + frontmatter + prompt)
 internal/tools/          → Tool registry + implementations (stdio, script)
@@ -189,7 +189,8 @@ When modifying the system prompt, be direct and explicit — especially for smal
 - **History is append-only**: Within one run the system prompt, tool list and earlier messages never change, and each assistant turn is replayed in the provider's own form (`Message.Native`). Current models bind their reasoning to the conversation and reject an edited prefix; it also keeps the prompt cache warm. Memories are read once, at the start of the run.
 - **Tools run only on `tool_use`**: A turn cut off at `max_tokens` can end in a half-written tool call, so nothing in it runs.
 - **Keys stay with their provider**: `openrouter` is the OpenAI adapter pointed at OpenRouter. An OpenAI key is never sent to OpenRouter or the reverse — see the env handling in `config.Resolve` and `missingCredentials` in `cmd/think/root.go`.
-- **Sign-in uses official flows only**: OpenRouter's PKCE flow, Anthropic's `ant auth login`. Don't reuse another app's OAuth client (e.g. Codex or Claude Code subscription logins).
+- **Sign-in uses official flows only**: OpenRouter's PKCE flow, Anthropic's `ant auth login`, and OpenAI's Sign in with ChatGPT (`internal/login/chatgpt.go`), which registers each installation as its own client and spends from the user's ChatGPT plan. Don't reuse another app's OAuth client (e.g. Codex or Claude Code subscription logins); Anthropic does not allow third-party apps to offer Claude.ai login or handle those credentials.
+- **The `chatgpt` agent is the OpenAI adapter in plan mode**: token from `login.ChatGPT.AccessToken` (renewed when close to expiry, read once per run), tools grouped in a namespace, no `max_output_tokens`. `OPENAI_API_KEY` and `API_BASE` never apply to it.
 - **The stdlib is the perimeter**: Thoughts are small, tight programs; the runtime's job is to guard the boundary. Every effect on the outside world goes through a sandbox global (`fs`, `net`, `env`, `exec`, `agent`, `input`), and each is gated by the policy. Keep that list short. No plugin system: extension is `require()`'d JS or an approved program.
 - **Frontmatter is the program, config is the runtime**: Frontmatter travels with a thought to other machines, so it holds only what the program needs (`permissions`: hosts, env var *names*, programs). Anything about one machine or one person — paths, budgets, unattended mode, keys — lives in config, env vars and policy files, never in frontmatter.
 - **`exec.run` has no shell**: argv only, approved per program (by name on PATH, or by exact absolute path), with model credentials stripped from the environment.

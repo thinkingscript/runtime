@@ -34,7 +34,8 @@ A page opens in your browser where you pick a provider and connect it. That prov
 | Provider | How it connects |
 |----------|---------------------------|
 | `openrouter` | Opens your browser to sign in to OpenRouter. No key to copy. One account covers models from OpenAI, Anthropic, Google and others, but your requests go through OpenRouter on the way. |
-| `openai` | Opens the OpenAI API keys page; paste the key you create. OpenAI has no browser sign-in for third-party tools. |
+| `chatgpt` | **Continue with ChatGPT** on the OpenAI page (or `thought login chatgpt`): sign in at OpenAI and thoughts run on your ChatGPT Plus or Pro plan. No API key. Uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc); [manage usage](https://chatgpt.com/settings/usage) in ChatGPT's settings. |
+| `openai` | Opens the OpenAI API keys page; paste the key you create. Billed to your API account. |
 | `anthropic` | Runs Anthropic's `ant auth login` browser sign-in when the `ant` CLI is installed; otherwise opens the API keys page for a paste. |
 
 `thought login openrouter` skips the page and goes straight to that provider's sign-in. `thought setup` is the same thing under its older name.
@@ -135,6 +136,7 @@ Frontmatter is for what the *program* needs, so it travels with the thought to a
 | Agent | Default model | Other current models |
 |-------|---------------|----------------------|
 | `openai` (default) | `gpt-6.3-astra` | `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (cheapest) |
+| `chatgpt` | `gpt-6.3-astra` if your plan lists it, else the first model it does | Whatever your ChatGPT plan offers |
 | `openrouter` | `openai/gpt-6.3-astra` | Any `vendor/model` ID OpenRouter lists, e.g. `openai/gpt-6-luna`, `anthropic/claude-sonnet-5.6` |
 | `anthropic` | `claude-opus-5-5` | `claude-sonnet-5-6`, `claude-haiku-5-5` (fastest, cheapest), `claude-opus-5-6`\*, `claude-fable-5-2`\* (most capable) |
 
@@ -182,8 +184,10 @@ See [Frontmatter](#frontmatter) above.
 ├── policy.json           # Global default policy
 ├── agents/
 │   ├── openai.json       # OpenAI agent definition
+│   ├── chatgpt.json      # ChatGPT plan agent (written by thought login chatgpt)
 │   ├── openrouter.json   # OpenRouter agent definition (written by thought login)
 │   └── anthropic.json    # Anthropic agent definition
+├── chatgpt/              # ChatGPT sign-in: tokens (0600) and this machine's ID
 ├── bin/                  # Installed thought binaries
 ├── thoughts/
 │   └── <name>/

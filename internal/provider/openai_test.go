@@ -203,3 +203,47 @@ func TestOpenAISurfacesFailure(t *testing.T) {
 		t.Errorf("error = %v, want the failure message", err)
 	}
 }
+
+// On a ChatGPT plan the tools travel inside a namespace and there is no output
+// cap, because that route rejects both otherwise.
+func TestChatGPTPlanRequest(t *testing.T) {
+	srv := newStubServer(t, openAIResponse("completed", "", openAICall))
+	p := NewOpenAIProvider("plan-token", srv.url)
+	p.plan = true
+	resp := chat(t, p, ChatParams{
+		Model:     "gpt-6.3-astra",
+		System:    "be brief",
+		MaxTokens: 1234,
+		Tools: []ToolDefinition{{
+			Name:        "run_script",
+			Description: "Run JavaScript",
+			InputSchema: ToolInputSchema{Properties: map[string]any{"code": map[string]any{"type": "string"}}},
+		}},
+	})
+
+	body := srv.bodies[0]
+	if _, sent := body["max_output_tokens"]; sent {
+		t.Error("max_output_tokens was sent on the plan route")
+	}
+	if body["store"] != false || body["stream"] != true || body["instructions"] != "be brief" {
+		t.Errorf("store/stream/instructions = %v/%v/%v", body["store"], body["stream"], body["instructions"])
+	}
+	tools, _ := body["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %v, want one namespace", body["tools"])
+	}
+	ns, _ := tools[0].(map[string]any)
+	inner, _ := ns["tools"].([]any)
+	if ns["type"] != "namespace" || ns["name"] != "think" || len(inner) != 1 {
+		t.Fatalf("tools[0] = %v, want the think namespace holding one tool", ns)
+	}
+	if fn, _ := inner[0].(map[string]any); fn["type"] != "function" || fn["name"] != "run_script" {
+		t.Errorf("namespaced tool = %v, want the run_script function", inner[0])
+	}
+	if got := srv.headers[0].Get("Authorization"); got != "Bearer plan-token" {
+		t.Errorf("Authorization = %q", got)
+	}
+	if resp.StopReason != "tool_use" || resp.Content[0].ToolName != "run_script" {
+		t.Errorf("response = %+v, want a run_script call", resp)
+	}
+}

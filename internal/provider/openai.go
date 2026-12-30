@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,7 +19,22 @@ import (
 // speaks it (set a base URL).
 type OpenAIProvider struct {
 	client *openai.Client
+	// plan is set when requests are paid for by a ChatGPT plan (Sign in with
+	// ChatGPT). That route takes a narrower request; see Chat.
+	plan bool
 }
+
+// NewChatGPTPlanProvider talks to the Responses API with an access token from
+// Sign in with ChatGPT, spending from the user's ChatGPT plan.
+func NewChatGPTPlanProvider(accessToken string) *OpenAIProvider {
+	p := NewOpenAIProvider(accessToken, "")
+	p.plan = true
+	return p
+}
+
+// planToolNamespace groups the tools on the ChatGPT plan route, which only
+// accepts function tools inside a namespace.
+const planToolNamespace = "think"
 
 func NewOpenAIProvider(apiKey, baseURL string) *OpenAIProvider {
 	opts := []option.RequestOption{}
@@ -35,6 +51,22 @@ func NewOpenAIProvider(apiKey, baseURL string) *OpenAIProvider {
 	}
 	client := openai.NewClient(opts...)
 	return &OpenAIProvider{client: &client}
+}
+
+// apiError words an API failure. On a ChatGPT plan the common ones are about
+// the plan itself, and the user needs to know where to look.
+func (p *OpenAIProvider) apiError(detail string) error {
+	if p.plan {
+		switch {
+		case strings.Contains(detail, "subscription_sharing_usage_limit_exceeded"):
+			return errors.New("your ChatGPT plan's usage limit was reached — review it at https://chatgpt.com/settings/usage")
+		case strings.Contains(detail, "subscription_sharing_user_not_eligible"):
+			return errors.New("this ChatGPT account or workspace can't use its plan in other apps — connect another provider with `thought login`")
+		case strings.Contains(detail, "subscription_sharing_invalid_user"), strings.Contains(detail, "401 Unauthorized"):
+			return fmt.Errorf("your ChatGPT sign-in was not accepted — run `thought login chatgpt` again (%s)", detail)
+		}
+	}
+	return fmt.Errorf("openai API error: %s", detail)
 }
 
 // openAINative is an assistant turn as raw Responses output items (reasoning,
@@ -99,6 +131,7 @@ func (p *OpenAIProvider) Chat(ctx context.Context, params ChatParams) (*ChatResp
 	}
 
 	tools := make([]responses.ToolUnionParam, 0, len(params.Tools))
+	var grouped []responses.NamespaceToolToolUnionParam
 	for _, t := range params.Tools {
 		schema := map[string]any{
 			"type":       "object",
@@ -106,6 +139,17 @@ func (p *OpenAIProvider) Chat(ctx context.Context, params ChatParams) (*ChatResp
 		}
 		if len(t.InputSchema.Required) > 0 {
 			schema["required"] = t.InputSchema.Required
+		}
+		if p.plan {
+			grouped = append(grouped, responses.NamespaceToolToolUnionParam{
+				OfFunction: &responses.NamespaceToolToolFunctionParam{
+					Name:        t.Name,
+					Description: openai.String(t.Description),
+					Parameters:  schema,
+					Strict:      openai.Bool(false),
+				},
+			})
+			continue
 		}
 		tools = append(tools, responses.ToolUnionParam{
 			OfFunction: &responses.FunctionToolParam{
@@ -115,6 +159,13 @@ func (p *OpenAIProvider) Chat(ctx context.Context, params ChatParams) (*ChatResp
 				Strict:      openai.Bool(false),
 			},
 		})
+	}
+	if len(grouped) > 0 {
+		tools = append(tools, responses.ToolUnionParam{OfNamespace: &responses.NamespaceToolParam{
+			Name:        planToolNamespace,
+			Description: "The tools of the think script interpreter.",
+			Tools:       grouped,
+		}})
 	}
 
 	apiParams := responses.ResponseNewParams{
@@ -127,7 +178,8 @@ func (p *OpenAIProvider) Chat(ctx context.Context, params ChatParams) (*ChatResp
 		Store:   openai.Bool(false),
 		Include: []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent},
 	}
-	if params.MaxTokens > 0 {
+	// The ChatGPT plan route rejects max_output_tokens.
+	if params.MaxTokens > 0 && !p.plan {
 		apiParams.MaxOutputTokens = openai.Int(int64(params.MaxTokens))
 	}
 	if params.Effort != "" {
@@ -146,17 +198,17 @@ func (p *OpenAIProvider) Chat(ctx context.Context, params ChatParams) (*ChatResp
 			r := event.Response
 			resp = &r
 		case "error":
-			return nil, fmt.Errorf("openai API error: %s", event.Message)
+			return nil, p.apiError(event.Message)
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, fmt.Errorf("openai API error: %w", err)
+		return nil, p.apiError(err.Error())
 	}
 	if resp == nil {
 		return nil, fmt.Errorf("openai API error: stream ended without a response")
 	}
 	if resp.Status == responses.ResponseStatusFailed {
-		return nil, fmt.Errorf("openai API error: %s", resp.Error.Message)
+		return nil, p.apiError(string(resp.Error.Code) + " " + resp.Error.Message)
 	}
 
 	result := &ChatResponse{

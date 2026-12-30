@@ -17,6 +17,7 @@ import (
 	"github.com/thinkingscript/cli/internal/agent"
 	"github.com/thinkingscript/cli/internal/approval"
 	"github.com/thinkingscript/cli/internal/config"
+	"github.com/thinkingscript/cli/internal/login"
 	"github.com/thinkingscript/cli/internal/provider"
 	"github.com/thinkingscript/cli/internal/sandbox"
 	"github.com/thinkingscript/cli/internal/script"
@@ -314,7 +315,11 @@ func runScript(cmd *cobra.Command, args []string) (runErr error) {
 	runErr = a.Run(cmd.Context(), prompt)
 	if used := budget.Used(); used > 0 {
 		dim := ui.Renderer.NewStyle().Foreground(lipgloss.Color("240"))
-		fmt.Fprintln(os.Stderr, dim.Render(fmt.Sprintf("  %d tokens", used)))
+		line := fmt.Sprintf("  %d tokens", used)
+		if resolved.Agent == config.ChatGPTAgent {
+			line += " · using your ChatGPT plan"
+		}
+		fmt.Fprintln(os.Stderr, dim.Render(line))
 	}
 	return runErr
 }
@@ -380,6 +385,9 @@ func missingCredentials(cfg *config.ResolvedConfig) bool {
 		return false
 	}
 	switch {
+	case cfg.Agent == config.ChatGPTAgent:
+		_, err := login.ChatGPT{Dir: config.ChatGPTDir()}.Load()
+		return err != nil
 	case cfg.Agent == "openrouter":
 		// Never let the SDK fall back to an OpenAI key here.
 		return true
@@ -406,6 +414,14 @@ func missingCredentials(cfg *config.ResolvedConfig) bool {
 func createProvider(cfg *config.ResolvedConfig) (provider.Provider, error) {
 	if missingCredentials(cfg) {
 		return nil, fmt.Errorf("not signed in to %s — run `thought login %s` to connect", cfg.Agent, cfg.Agent)
+	}
+	if cfg.Agent == config.ChatGPTAgent {
+		// Signed in with ChatGPT: a short-lived token, renewed here when needed.
+		token, err := login.ChatGPT{Dir: config.ChatGPTDir()}.AccessToken(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		return provider.NewChatGPTPlanProvider(token), nil
 	}
 	switch cfg.Provider {
 	case "anthropic":

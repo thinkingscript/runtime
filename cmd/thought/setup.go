@@ -38,7 +38,7 @@ var setupCmd = &cobra.Command{
 }
 
 var loginCmd = &cobra.Command{
-	Use:   "login [openrouter|openai|anthropic]",
+	Use:   "login [chatgpt|openrouter|openai|anthropic]",
 	Short: "Sign in to a model provider through your browser",
 	Long: `Sign in to a model provider and make it the default for your thoughts.
 
@@ -47,11 +47,12 @@ and connect it. Name a provider to go straight to its sign-in.
 
   openrouter  One browser sign-in, then models from OpenAI, Anthropic, Google
               and others, routed through OpenRouter.
+  chatgpt     Sign in with ChatGPT and run thoughts on your Plus or Pro plan.
   openai      Opens the API keys page; paste the key you create.
   anthropic   Signs in through Anthropic's ant CLI when it is installed,
               otherwise opens the API keys page.`,
 	Args:         cobra.MaximumNArgs(1),
-	ValidArgs:    providerOrder,
+	ValidArgs:    loginNames,
 	RunE:         runLogin,
 	SilenceUsage: true,
 }
@@ -68,6 +69,10 @@ type providerInfo struct {
 
 var providerOrder = []string{"openrouter", "openai", "anthropic"}
 
+// loginNames is everything `thought login <name>` accepts: the providers on
+// the page plus the ChatGPT plan, which the page offers under OpenAI.
+var loginNames = []string{config.ChatGPTAgent, "openrouter", "openai", "anthropic"}
+
 var providers = map[string]providerInfo{
 	"openrouter": {
 		label:          "OpenRouter",
@@ -83,6 +88,11 @@ var providers = map[string]providerInfo{
 			huh.NewOption("Claude Opus 5.5", "anthropic/claude-opus-5.5"),
 			huh.NewOption("Claude Sonnet 5.6", "anthropic/claude-sonnet-5.6"),
 		},
+	},
+	config.ChatGPTAgent: {
+		label:  "ChatGPT",
+		choice: "ChatGPT — sign in and use your Plus or Pro plan",
+		blurb:  "Sign in with ChatGPT and run thoughts on your Plus or Pro plan. No API key.",
 	},
 	"openai": {
 		label:          "OpenAI",
@@ -161,7 +171,10 @@ func connect(ctx context.Context, name, apiKey, model string, askModel bool) err
 		if model == "" { // an explicit --model outranks the page's menu
 			model = choice.Model
 		}
-		if choice.UseCLI {
+		if choice.UseCLI && name == "openai" {
+			// "Continue with ChatGPT" on the OpenAI page.
+			name = config.ChatGPTAgent
+		} else if choice.UseCLI {
 			signedIn = antLogin(ctx)
 		} else {
 			apiKey, signedIn = choice.APIKey, true
@@ -176,7 +189,10 @@ func connect(ctx context.Context, name, apiKey, model string, askModel bool) err
 	}
 	info, ok := providers[name]
 	if !ok {
-		return fmt.Errorf("unknown provider %q (use %s)", name, strings.Join(providerOrder, ", "))
+		return fmt.Errorf("unknown provider %q (use %s)", name, strings.Join(loginNames, ", "))
+	}
+	if name == config.ChatGPTAgent {
+		return connectChatGPT(ctx, model)
 	}
 	builtin, _ := config.BuiltinAgent(name)
 	existing := config.LoadAgent(name)
@@ -244,6 +260,60 @@ func connect(ctx context.Context, name, apiKey, model string, askModel bool) err
 
 	fmt.Fprintf(os.Stderr, "\n  Connected to %s, using %s.\n", info.label, model)
 	fmt.Fprintf(os.Stderr, "  Saved to %s\n", filepath.Join(config.HomeDir(), "agents", name+".json"))
+	fmt.Fprintf(os.Stderr, "  Try it out: think https://thinkingscript.com/hi.txt\n")
+	return nil
+}
+
+// connectChatGPT signs in with ChatGPT, picks a model the plan offers, and
+// makes the plan the default way to run thoughts.
+func connectChatGPT(ctx context.Context, model string) error {
+	session := login.ChatGPT{Dir: config.ChatGPTDir(), Open: login.OpenBrowser, Out: os.Stderr}
+	_, firstTime := session.Load()
+	creds, err := session.Login(ctx)
+	if errors.Is(err, login.ErrChatGPTPlanDeclined) {
+		return errors.New("you're signed in, but ThinkingScript wasn't allowed to use your ChatGPT plan — run `thought login chatgpt` again and allow it, or connect a provider with an API key")
+	}
+	if err != nil {
+		return err
+	}
+
+	// Use the model asked for or already configured if the plan offers it,
+	// otherwise the first one the plan lists.
+	if model == "" {
+		model = config.LoadAgent(config.ChatGPTAgent).Model
+	}
+	if model == "" {
+		model = config.DefaultModelFor(config.ChatGPTAgent)
+	}
+	if offered, err := login.ChatGPTModels(ctx, "", creds.AccessToken); err == nil && len(offered) > 0 {
+		found := false
+		for _, m := range offered {
+			found = found || m.ID == model
+		}
+		if !found {
+			fmt.Fprintf(os.Stderr, "  Your plan doesn't list %s; using %s.\n", model, offered[0].ID)
+			model = offered[0].ID
+		}
+	}
+
+	if err := config.SaveAgent(config.ChatGPTAgent, &config.AgentConfig{Version: 1, Provider: "openai", Model: model}); err != nil {
+		return fmt.Errorf("saving config: %w", err)
+	}
+	cfg := config.LoadConfig()
+	cfg.Agent = config.ChatGPTAgent
+	if err := config.SaveConfig(cfg); err != nil {
+		return fmt.Errorf("saving config: %w", err)
+	}
+
+	who := creds.Email
+	if who == "" {
+		who = "your ChatGPT account"
+	}
+	fmt.Fprintf(os.Stderr, "\n  Signed in as %s, using %s.\n", who, model)
+	if firstTime != nil {
+		fmt.Fprintln(os.Stderr, "  You're using your ChatGPT plan: thoughts you run now spend from it.")
+	}
+	fmt.Fprintf(os.Stderr, "  Manage usage: %s\n", login.ChatGPTUsageURL)
 	fmt.Fprintf(os.Stderr, "  Try it out: think https://thinkingscript.com/hi.txt\n")
 	return nil
 }
@@ -319,6 +389,10 @@ func choosePage(ctx context.Context, model string) (*login.Choice, error) {
 		if name == "anthropic" && haveAnt == nil {
 			p.CLISignIn = "Sign in with Anthropic"
 		}
+		if name == "openai" {
+			p.CLISignIn = "Continue with ChatGPT"
+			p.CLINote = "Use your Plus or Pro plan. No API key."
+		}
 		// Pre-select the model this agent already uses, or one named with
 		// --model when this provider offers it.
 		if existing := config.LoadAgent(name).Model; existing != "" {
@@ -351,8 +425,8 @@ func promptProvider(current string) (string, error) {
 	if _, ok := providers[name]; !ok {
 		name = config.DefaultAgent
 	}
-	options := make([]huh.Option[string], 0, len(providerOrder))
-	for _, p := range providerOrder {
+	options := make([]huh.Option[string], 0, len(loginNames))
+	for _, p := range loginNames {
 		options = append(options, huh.NewOption(providers[p].choice, p))
 	}
 	sel := huh.NewSelect[string]().
