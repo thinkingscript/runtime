@@ -53,6 +53,16 @@
   button:hover { background: rgba(255, 255, 255, 0.12); }
   button.primary { border: 0; color: #0a0310; background: linear-gradient(135deg, var(--fuchsia), var(--blue)); }
   button.primary:hover { filter: brightness(1.08); }
+  a.button {
+    display: flex; align-items: center; justify-content: center; width: 100%; min-height: 2.9rem;
+    font-weight: 700; text-decoration: none; border-radius: 0.6rem;
+    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: var(--fg);
+  }
+  a.button.primary { border: 0; color: #0a0310; background: linear-gradient(135deg, var(--fuchsia), var(--blue)); }
+  a.button:hover { filter: brightness(1.08); }
+  ol.steps { margin: 0; padding-left: 1.4rem; color: var(--muted); }
+  ol.steps > li { margin-bottom: 1.4rem; padding-left: 0.3rem; }
+  ol.steps .hint { text-align: left; margin-top: 0.5rem; }
   button.choice { min-height: 3.6rem; font-size: 1.1rem; margin-bottom: 0.75rem; }
   .hint { text-align: center; color: var(--muted); font-size: 0.9rem; margin: 1rem 0 0; }
   a { color: var(--blue); }
@@ -100,16 +110,23 @@
     </form>
     <div class="or">or paste an API key</div>
     {{end}}
-    <form method="post" action="/key">
-      <input type="hidden" name="t" value="{{$.Token}}">
-      <input type="hidden" name="provider" value="{{.Name}}">
-      <div class="field">
-        <label for="key">{{.Label}} API key</label>
-        <input id="key" type="password" name="key" placeholder="{{.KeyPlaceholder}}" autocomplete="off" spellcheck="false" required{{if not .CLISignIn}} autofocus{{end}}>
-      </div>
-      <button{{if not .CLISignIn}} class="primary"{{end}} type="submit">Connect</button>
-    </form>
-    <p class="hint">No key yet? <a href="{{.KeysPage}}" target="_blank" rel="noopener noreferrer">Create one at {{.Label}}</a>.</p>
+    <ol class="steps">
+      <li>
+        <a class="button{{if not .CLISignIn}} primary{{end}}" href="{{.KeysPage}}" target="_blank" rel="noopener noreferrer">Get a key from {{.Label}} ↗</a>
+        <p class="hint">Sign in there, create a key, and copy it.</p>
+      </li>
+      <li>
+        <form method="post" action="/key">
+          <input type="hidden" name="t" value="{{$.Token}}">
+          <input type="hidden" name="provider" value="{{.Name}}">
+          <div class="field">
+            <label for="key">Paste the key here</label>
+            <input id="key" type="password" name="key" placeholder="{{.KeyPlaceholder}}" autocomplete="off" spellcheck="false" required>
+          </div>
+          <button type="submit">Connect</button>
+        </form>
+      </li>
+    </ol>
     <p class="hint"><a href="/?t={{$.Token}}">Choose another provider</a></p>
     {{end}}
   {{else}}

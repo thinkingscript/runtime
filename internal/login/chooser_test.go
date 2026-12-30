@@ -219,3 +219,43 @@ func TestChooserRejectsBlankKey(t *testing.T) {
 		t.Errorf("page = %.200q, want the error shown with the form", page)
 	}
 }
+
+// A browser posts a page's forms with "Origin: null" when the page's referrer
+// policy is no-referrer, and the guard refuses that. The policy has to let the
+// real origin through to our own server.
+func TestChooserFormsWorkFromABrowser(t *testing.T) {
+	choice, err := visit(t, Chooser{}, func(pageURL string, client *http.Client) {
+		resp, err := client.Get(pageURL)
+		if err != nil {
+			t.Errorf("get: %v", err)
+			return
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" {
+			t.Errorf("Referrer-Policy = %q, want same-origin", got)
+		}
+		base := strings.Split(pageURL, "/?")[0]
+		form := url.Values{"t": {tokenOf(pageURL)}, "provider": {"openai"}, "key": {"sk-browser"}}
+		post := func(origin string) int {
+			req, _ := http.NewRequest("POST", base+"/key", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", origin)
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Errorf("post: %v", err)
+				return 0
+			}
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		if code := post("null"); code != http.StatusForbidden {
+			t.Errorf("Origin null: status %d, want 403", code)
+		}
+		if code := post(base); code != http.StatusOK {
+			t.Errorf("own origin: status %d, want 200", code)
+		}
+	})
+	if err != nil || choice.APIKey != "sk-browser" {
+		t.Fatalf("choice = %+v, err = %v", choice, err)
+	}
+}

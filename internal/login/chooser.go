@@ -148,7 +148,10 @@ func (c Chooser) Choose(ctx context.Context) (*Choice, error) {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Connection", "close") // nothing lingers once the page is done
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: with no-referrer a browser posts the
+		// page's forms with "Origin: null", which the guard below must refuse.
+		// Nothing is sent to other sites either way.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		// Nothing loads from anywhere else, and forms may only post back here.
 		// (The OpenRouter hand-off is a link-style navigation, not a form target.)
